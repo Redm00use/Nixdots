@@ -6,9 +6,9 @@
  * Features:
  * - Full agentic loop with tool calls
  * - Asks user before making changes
- * - Interactive REPL for prompts
+ * - Interactive REPL with command palette
  * - Works with any Anthropic-compatible API
- * - Beautiful Claude Code-style UI
+ * - Beautiful Claude Code-style UI with animations
  */
 
 import Anthropic from "@anthropic-ai/sdk";
@@ -25,6 +25,21 @@ import {
   setAutoApprove as setConfigAutoApprove,
 } from "./config.js";
 
+// ─── Terminal width ─────────────────────────────────────────────────────────
+
+const TERM_WIDTH = Math.min(process.stdout.columns || 120, 120);
+const PAD = "  ";
+
+function center(text) {
+  const visible = text.replace(/\x1b\[[0-9;]*m/g, "");
+  const pad = Math.max(0, Math.floor((TERM_WIDTH - visible.length) / 2));
+  return " ".repeat(pad) + text;
+}
+
+function hr(char = "─", color = chalk.dim) {
+  return color(char.repeat(TERM_WIDTH));
+}
+
 // ─── Claude Code-style UI helpers ────────────────────────────────────────────
 
 const UI = {
@@ -37,7 +52,8 @@ const UI = {
   bold: (s) => chalk.bold(s),
   text: (s) => chalk.white(s),
   code: (s) => chalk.cyan(s),
-  command: (s) => chalk.magenta(s),
+  accent: (s) => chalk.hex("#4FC3F7")(s),
+  label: (s) => chalk.hex("#B39DDB")(s),
   icon: {
     arrow: "▶",
     dot: "●",
@@ -55,9 +71,13 @@ const UI = {
     edit: "✏️",
     trash: "🗑️",
     move: "➜",
-    spinner: "⏳",
+    user: "╰─",
+    ai: "╰─",
+    sparkle: "✨",
   },
 };
+
+// ─── Animated spinner ────────────────────────────────────────────────────────
 
 function spinnerFrames() {
   return ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
@@ -67,35 +87,112 @@ async function withSpinner(message, fn) {
   if (process.stdout.isTTY) {
     const frames = spinnerFrames();
     let i = 0;
+    process.stdout.write(
+      `\r${PAD}${chalk.hex("#4FC3F7")(frames[0])} ${chalk.dim(message)}`,
+    );
     const interval = setInterval(() => {
-      process.stdout.write(`\r${UI.muted(frames[i])} ${UI.dim(message)}`);
       i = (i + 1) % frames.length;
+      process.stdout.write(
+        `\r${PAD}${chalk.hex("#4FC3F7")(frames[i])} ${chalk.dim(message)}`,
+      );
     }, 80);
     try {
       const result = await fn();
       clearInterval(interval);
       process.stdout.write(
-        `\r${UI.success(UI.icon.check)} ${UI.dim(message)}\n`,
+        `\r${PAD}${UI.success(UI.icon.check)} ${chalk.dim(message)}\n`,
       );
       return result;
     } catch (err) {
       clearInterval(interval);
-      process.stdout.write(`\r${UI.error(UI.icon.cross)} ${UI.dim(message)}\n`);
+      process.stdout.write(
+        `\r${PAD}${UI.error(UI.icon.cross)} ${chalk.dim(message)}\n`,
+      );
       throw err;
     }
   } else {
-    console.log(`${UI.muted(UI.icon.dot)} ${UI.dim(message)}`);
+    console.log(`${PAD}${UI.muted(UI.icon.dot)} ${chalk.dim(message)}`);
     return fn();
   }
 }
 
-function printSeparator() {
-  console.log(UI.muted("─".repeat(process.stdout.columns || 80)));
+// ─── Typing effect (for non-TTY) ─────────────────────────────────────────────
+
+async function typeText(text) {
+  const lines = text.split("\n");
+  for (const line of lines) {
+    // Print line with subtle indent
+    process.stdout.write(`${PAD}  ${chalk.white(line)}\n`);
+    await new Promise((r) => setTimeout(r, 2));
+  }
 }
 
-function printSection(title) {
-  console.log(`\n${UI.bold(title)}`);
-  printSeparator();
+// ─── Print banner ────────────────────────────────────────────────────────────
+
+function printBanner() {
+  const title = `${chalk.hex("#4FC3F7").bold("DeepSeek Code")}`;
+  const subtitle = chalk.dim("Claude Code-style agent powered by DeepSeek");
+
+  // Top border
+  console.log(
+    center(
+      `${chalk.hex("#81C784")("┌")}${chalk
+        .hex("#81C784")("─")
+        .repeat(TERM_WIDTH - 2)}${chalk.hex("#81C784")("┐")}`,
+    ),
+  );
+
+  // Title line
+  console.log(
+    center(
+      `${chalk.hex("#81C784")("│")}  ${chalk.hex("#4FC3F7")("✦")}  ${title}  ${chalk.hex("#4FC3F7")("✦")}  ${chalk.hex("#81C784")("│".padStart(TERM_WIDTH - 2 - title.replace(/\x1b\[[0-9;]*m/g, "").length - 10))}`,
+    ),
+  );
+
+  // Subtitle
+  console.log(
+    center(
+      `${chalk.hex("#81C784")("│")}  ${subtitle}  ${chalk.hex("#81C784")("│".padStart(TERM_WIDTH - 2 - subtitle.length - 2))}`,
+    ),
+  );
+
+  // Bottom border
+  console.log(
+    center(
+      `${chalk.hex("#81C784")("└")}${chalk
+        .hex("#81C784")("─")
+        .repeat(TERM_WIDTH - 2)}${chalk.hex("#81C784")("┘")}`,
+    ),
+  );
+
+  // Empty line after banner
+  console.log();
+}
+
+// ─── Status bar ──────────────────────────────────────────────────────────────
+
+function printStatus() {
+  const model = getModel();
+  const auto = isAutoApprove();
+
+  const parts = [
+    chalk.dim("model ") + chalk.cyan(model),
+    chalk.dim("auto ") +
+      (auto ? UI.success("on") : chalk.hex("#7986CB")("off")),
+    chalk.dim("tokens ") + chalk.cyan(String(getMaxTokens())),
+  ];
+
+  const line = parts.join(chalk.dim("  ·  "));
+  console.log(center(line));
+  console.log();
+}
+
+// ─── Print divider ───────────────────────────────────────────────────────────
+
+function printDivider() {
+  console.log(
+    `\n${chalk.dim("  · ".repeat(Math.floor((TERM_WIDTH - 4) / 4)))}\n`,
+  );
 }
 
 // ─── COMMANDS definition ─────────────────────────────────────────────────────
@@ -107,12 +204,7 @@ const COMMANDS = [
     description: "Exit the program",
     icon: "🚪",
   },
-  {
-    name: "/help",
-    value: "/help",
-    description: "Show help",
-    icon: "📖",
-  },
+  { name: "/help", value: "/help", description: "Show help", icon: "📖" },
   {
     name: "/clear",
     value: "/clear",
@@ -158,7 +250,6 @@ async function rlQuestion(prompt) {
     rl.question(prompt, async (answer) => {
       const trimmed = answer.trim();
 
-      // If "/", show interactive searchable menu
       if (trimmed === "/") {
         rl.close();
         try {
@@ -186,46 +277,37 @@ async function rlQuestion(prompt) {
   });
 }
 
-function printBanner() {
-  console.log(
-    chalk.bold(`
-  ${chalk.green("╭─")} ${chalk.cyan.bold("DeepSeek Code")} ${chalk.green("─".repeat(45))}${chalk.green("╮")}
-  ${chalk.green("│")}  ${chalk.dim("Claude Code-style agent powered by DeepSeek")}   ${chalk.green("│")}
-  ${chalk.green("╰")}${chalk.green("─".repeat(60))}${chalk.green("╯")}
-  `),
-  );
-}
-
 function printHelp() {
   console.log(`
-${chalk.bold("Usage")}
-  ${chalk.cyan("deepseek-code")}                          ${chalk.dim("Start interactive REPL")}
-  ${chalk.cyan("deepseek-code")} ${chalk.yellow('"your prompt"')}           ${chalk.dim("Run a single prompt")}
-  ${chalk.cyan("deepseek-code")} ${chalk.yellow("--help")}                ${chalk.dim("Show this help")}
+${center(chalk.bold("Usage"))}
+${center(chalk.cyan("deepseek-code") + " " + chalk.dim("Start interactive REPL"))}
+${center(chalk.cyan("deepseek-code") + " " + chalk.yellow('"your prompt"') + "  " + chalk.dim("Run a single prompt"))}
+${center(chalk.cyan("deepseek-code") + " " + chalk.yellow("--help") + "   " + chalk.dim("Show this help"))}
 
-${chalk.bold("Environment")}
-  ${chalk.cyan("DEEPSEEK_API_KEY")}      ${chalk.dim("Your DeepSeek API key (required)")}
-  ${chalk.cyan("DEEPSEEK_MODEL")}        ${chalk.dim("Model name (default: deepseek-v4-pro)")}
-  ${chalk.cyan("DEEPSEEK_MAX_TOKENS")}   ${chalk.dim("Max tokens (default: 8192)")}
-  ${chalk.cyan("DEEPSEEK_AUTO_APPROVE")} ${chalk.dim("Auto-approve mode (true/1/yes)")}
+${center(chalk.bold("Environment"))}
+${center(chalk.cyan("DEEPSEEK_API_KEY") + "      " + chalk.dim("Your DeepSeek API key (required)"))}
+${center(chalk.cyan("DEEPSEEK_MODEL") + "        " + chalk.dim("Model name (default: deepseek-v4-pro)"))}
+${center(chalk.cyan("DEEPSEEK_MAX_TOKENS") + "   " + chalk.dim("Max tokens (default: 8192)"))}
+${center(chalk.cyan("DEEPSEEK_AUTO_APPROVE") + " " + chalk.dim("Auto-approve mode (true/1/yes)"))}
 
-${chalk.bold("Commands")}
-  ${chalk.yellow("/exit")}    Exit the program
-  ${chalk.yellow("/help")}    Show this help
-  ${chalk.yellow("/clear")}   Clear conversation history
-  ${chalk.yellow("/auto")}    Toggle auto-approve mode
-  ${chalk.yellow("/model")}   Show or set model name
-  ${chalk.yellow("/key")}     Show or set API key
+${center(chalk.bold("Commands"))}
+${center(chalk.yellow("/exit") + "    " + chalk.dim("Exit the program"))}
+${center(chalk.yellow("/help") + "    " + chalk.dim("Show this help"))}
+${center(chalk.yellow("/clear") + "   " + chalk.dim("Clear conversation history"))}
+${center(chalk.yellow("/auto") + "    " + chalk.dim("Toggle auto-approve mode"))}
+${center(chalk.yellow("/model") + "   " + chalk.dim("Show or set model name"))}
+${center(chalk.yellow("/key") + "     " + chalk.dim("Show or set API key"))}
 
-${chalk.bold("Examples")}
-  ${chalk.dim("# Start interactive session")}
-  ${chalk.green("deepseek-code")}
+${center(chalk.bold("Examples"))}
 
-  ${chalk.dim("# Run a single prompt")}
-  ${chalk.green('deepseek-code "Refactor the main config in flake.nix"')}
+${center(chalk.dim("# Start interactive session"))}
+${center(chalk.green("deepseek-code"))}
 
-  ${chalk.dim("# Inside REPL")}
-  ${chalk.green("> Refactor flake.nix to use a newer nixpkgs")}
+${center(chalk.dim("# Run a single prompt"))}
+${center(chalk.green('deepseek-code "Refactor the main config in flake.nix"'))}
+
+${center(chalk.dim("# Inside REPL"))}
+${center(chalk.green("> Refactor flake.nix to use a newer nixpkgs"))}
   `);
 }
 
@@ -251,7 +333,7 @@ class Conversation {
   }
 }
 
-// ─── Anthropic tool format ──────────────────────────────────────────────────
+// ─── Anthropic tool format ───────────────────────────────────────────────────
 
 function buildAnthropicTools() {
   return Object.entries(toolMap).map(([name, def]) => ({
@@ -271,12 +353,121 @@ function truncateArg(key, value) {
   return value;
 }
 
-// ─── Process tool calls ─────────────────────────────────────────────────────
+// ─── Tool icons map ──────────────────────────────────────────────────────────
+
+function getToolIcon(name) {
+  const readTools = [
+    "read_file",
+    "read_file_range",
+    "list_directory",
+    "get_file_info",
+    "grep",
+    "find_path",
+    "glob",
+  ];
+  const writeTools = [
+    "write_file",
+    "edit_file",
+    "create_directory",
+    "move_path",
+    "delete_path",
+  ];
+
+  if (readTools.includes(name)) return "🔍";
+  if (writeTools.includes(name)) return "✏️";
+  if (name === "bash") return "$";
+  if (name === "delete_path") return "🗑️";
+  if (name === "move_path") return "➜";
+  return "🔧";
+}
+
+function isReadTool(name) {
+  return [
+    "read_file",
+    "read_file_range",
+    "list_directory",
+    "get_file_info",
+    "grep",
+    "find_path",
+    "glob",
+  ].includes(name);
+}
+
+// ─── Print user prompt ───────────────────────────────────────────────────────
+
+function printUserMessage(text) {
+  console.log();
+  // Top border
+  console.log(
+    `${PAD}${chalk.hex("#81C784")("┌")} ${chalk.hex("#A5D6A7").bold("You")}`,
+  );
+  // Message content
+  const lines = text.split("\n");
+  const label = `${PAD}${chalk.hex("#81C784")("│")}`;
+  for (const line of lines) {
+    console.log(`${label} ${chalk.white(line)}`);
+  }
+  // Bottom border with arrow
+  console.log(
+    `${PAD}${chalk.hex("#81C784")("└")}${chalk.hex("#81C784")("─").repeat(3)}${chalk.hex("#4FC3F7")("▶")}`,
+  );
+  console.log();
+}
+
+// ─── Print AI response ───────────────────────────────────────────────────────
+
+function printAiResponse(text) {
+  // Top border with label
+  console.log(
+    `${PAD}${chalk.hex("#4FC3F7")("┌")} ${chalk.hex("#4FC3F7").bold("DeepSeek")}  ${chalk.dim("answer")}`,
+  );
+
+  // Content with left border
+  const lines = text.split("\n");
+  const label = `${PAD}${chalk.hex("#4FC3F7")("│")}`;
+  for (const line of lines) {
+    // Detect headings (lines starting with #)
+    if (line.startsWith("# ")) {
+      console.log(
+        `${label} ${chalk.bold(chalk.hex("#FFD54F")(line.substring(2)))}`,
+      );
+    } else if (line.startsWith("## ")) {
+      console.log(
+        `${label} ${chalk.bold(chalk.hex("#FFE082")(line.substring(3)))}`,
+      );
+    } else if (line.startsWith("### ")) {
+      console.log(
+        `${label} ${chalk.bold(chalk.hex("#FFECB3")(line.substring(4)))}`,
+      );
+    } else if (line.startsWith("- ")) {
+      console.log(
+        `${label} ${chalk.hex("#B39DDB")("·")} ${chalk.white(line.substring(2))}`,
+      );
+    } else if (line.startsWith("```")) {
+      console.log(`${label} ${chalk.hex("#78909C")("┌")}${chalk.dim(" code")}`);
+    } else if (line.match(/^[a-zA-Z]/) && line.includes("`")) {
+      // Inline code
+      const formatted = line.replace(/`([^`]+)`/g, (m, c) => chalk.cyan(c));
+      console.log(`${label} ${chalk.white(formatted)}`);
+    } else {
+      console.log(`${label} ${chalk.white(line)}`);
+    }
+  }
+
+  // Bottom border
+  const labelLen = 2;
+  const remaining = TERM_WIDTH - PAD.length - labelLen - 2;
+  console.log(
+    `${PAD}${chalk.hex("#4FC3F7")("└")}${chalk.hex("#4FC3F7")("─").repeat(Math.max(remaining, 4))}`,
+  );
+}
+
+// ─── Print tool call results ─────────────────────────────────────────────────
 
 async function handleToolCalls(contentBlocks) {
   const results = [];
 
-  // Separate tool calls by type for cleaner output
+  // Separate tool calls by type
   const readCalls = [];
   const writeCalls = [];
   const bashCalls = [];
@@ -315,8 +506,14 @@ async function handleToolCalls(contentBlocks) {
     }
   }
 
-  // Group for display
   const allCalls = [...readCalls, ...writeCalls, ...bashCalls, ...otherCalls];
+
+  // Tool header
+  if (allCalls.length > 0) {
+    console.log(
+      `${PAD}${chalk.dim("┌─ tools ────────────────────────────────────")}`,
+    );
+  }
 
   for (let i = 0; i < allCalls.length; i++) {
     const block = allCalls[i];
@@ -332,31 +529,7 @@ async function handleToolCalls(contentBlocks) {
       continue;
     }
 
-    // Pretty print the tool call
-    const isReading = [
-      "read_file",
-      "read_file_range",
-      "list_directory",
-      "get_file_info",
-      "grep",
-      "find_path",
-      "glob",
-    ].includes(name);
-    const isWriting = [
-      "write_file",
-      "edit_file",
-      "create_directory",
-      "move_path",
-      "delete_path",
-    ].includes(name);
-
-    let icon = UI.icon.tool;
-    if (isReading) icon = UI.icon.search;
-    if (isWriting) icon = UI.icon.edit;
-    if (name === "bash") icon = UI.icon.bash;
-    if (name === "delete_path") icon = UI.icon.trash;
-    if (name === "move_path") icon = UI.icon.move;
-
+    const icon = getToolIcon(name);
     const label = name.replace(/_/g, " ");
     const argsStr = input
       ? Object.entries(input)
@@ -364,31 +537,32 @@ async function handleToolCalls(contentBlocks) {
           .join(", ")
       : "";
 
-    // Show the tool call being executed
-    if (isReading) {
-      console.log(UI.muted(`  ${icon} ${label}`) + UI.dim(`  ${argsStr}`));
-    } else if (name === "bash") {
+    if (name === "bash") {
       const cmd = input?.command || "";
-      console.log(UI.warn(`  ${icon} ${cmd.substring(0, 120)}`));
+      console.log(
+        `${PAD}${UI.warn("│")} ${icon} ${chalk.yellow(cmd.length > 90 ? cmd.substring(0, 87) + "..." : cmd)}`,
+      );
     } else {
-      console.log(UI.warn(`  ${icon} ${label}`) + UI.dim(`  ${argsStr}`));
+      console.log(
+        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${chalk.hex("#B0BEC5")(label)}  ${chalk.dim(argsStr)}`,
+      );
     }
 
     try {
       const result = await toolDef.handler(input);
       if (result.success) {
-        // Show result briefly for reads
-        if (isReading && result.result && result.result.length < 200) {
-          console.log(UI.muted(`    ${UI.icon.arrow} ${result.result}`));
-        } else if (isReading) {
+        if (isReadTool(name) && result.result && result.result.length < 120) {
           console.log(
-            UI.success(
-              `    ${UI.icon.check} Done (${result.result.length} chars)`,
-            ),
+            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.icon.arrow} ${chalk.dim(result.result)}`,
+          );
+        } else if (isReadTool(name)) {
+          console.log(
+            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Done (${result.result.length} chars)`)}`,
           );
         } else {
-          const msg = result.result ? ` ${UI.dim("— " + result.result)}` : "";
-          console.log(UI.success(`    ${UI.icon.check} Succeeded${msg}`));
+          console.log(
+            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(result.result || "Succeeded")}`,
+          );
         }
         results.push({
           type: "tool_result",
@@ -396,7 +570,9 @@ async function handleToolCalls(contentBlocks) {
           content: result.result || "(completed)",
         });
       } else {
-        console.log(UI.error(`    ${UI.icon.cross} ${result.error}`));
+        console.log(
+          `${PAD}${chalk.hex("#78909C")("│")}   ${UI.error(UI.icon.cross)} ${chalk.dim(result.error)}`,
+        );
         results.push({
           type: "tool_result",
           tool_use_id: id,
@@ -405,7 +581,9 @@ async function handleToolCalls(contentBlocks) {
         });
       }
     } catch (err) {
-      console.log(UI.error(`    ${UI.icon.cross} ${err.message}`));
+      console.log(
+        `${PAD}${chalk.hex("#78909C")("│")}   ${UI.error(UI.icon.cross)} ${chalk.dim(err.message)}`,
+      );
       results.push({
         type: "tool_result",
         tool_use_id: id,
@@ -415,19 +593,22 @@ async function handleToolCalls(contentBlocks) {
     }
   }
 
+  if (allCalls.length > 0) {
+    console.log(
+      `${PAD}${chalk.dim("└────────────────────────────────────────────")}`,
+    );
+  }
+
   return results;
 }
 
-// ─── Main agent loop ────────────────────────────────────────────────────────
-
-const MIN_ITERATIONS_BEFORE_FINAL = 2;
+// ─── Main agent loop ─────────────────────────────────────────────────────────
 
 async function agentLoop(client, conversation, maxIterations = 50) {
   let iteration = 0;
 
   while (iteration < maxIterations) {
     iteration++;
-    if (iteration > 1) printSeparator();
 
     // --- Step 1: Call API with spinner ---
     let response;
@@ -436,7 +617,7 @@ async function agentLoop(client, conversation, maxIterations = 50) {
       response = await withSpinner(
         iteration === 1
           ? "Thinking..."
-          : `Thinking (${iteration}/${maxIterations})...`,
+          : `Thinking (step ${iteration}/${maxIterations})...`,
         async () => {
           return await client.messages.create({
             model: getModel(),
@@ -449,23 +630,27 @@ async function agentLoop(client, conversation, maxIterations = 50) {
       );
     } catch (err) {
       responseError = err;
-      console.log(UI.error(`\n  ${UI.icon.cross} API Error: ${err.message}`));
+      console.log(
+        `${PAD}${UI.error(`${UI.icon.cross} API Error: ${err.message}`)}`,
+      );
       if (err.status === 401) {
         console.log(
-          UI.warn("  ℹ Check your API key. Use /key to set a new one."),
+          `${PAD}${UI.warn("ℹ Check your API key. Use /key to set a new one.")}`,
         );
       } else if (err.status === 429) {
-        console.log(UI.warn("  ℹ Rate limited. Waiting a moment..."));
-        await new Promise((r) => setTimeout(r, 2000));
+        console.log(`${PAD}${UI.warn("ℹ Rate limited. Retrying...")}`);
+        await new Promise((r) => setTimeout(r, 3000));
         continue;
       } else if (
         err.message?.includes("ECONNREFUSED") ||
         err.message?.includes("ENOTFOUND")
       ) {
-        console.log(UI.warn("  ℹ Connection error. Check your internet."));
+        console.log(
+          `${PAD}${UI.warn("ℹ Connection error. Check your internet.")}`,
+        );
         break;
       } else {
-        console.log(UI.warn("  ℹ Try again or use /clear to reset."));
+        console.log(`${PAD}${UI.warn("ℹ Try again or use /clear to reset.")}`);
         break;
       }
     }
@@ -474,35 +659,36 @@ async function agentLoop(client, conversation, maxIterations = 50) {
 
     const responseContent = response.content;
 
-    // Display assistant text response
+    // --- Step 2: Extract text response ---
+    let assistantText = "";
     for (const block of responseContent) {
       if (block.type === "text") {
-        const text = block.text.trim();
-        if (text) {
-          // Print with nice indentation
-          const lines = text.split("\n");
-          for (const line of lines) {
-            console.log(`  ${chalk.white(line)}`);
-          }
-          console.log();
-        }
-        conversation.addMessage("assistant", text);
+        assistantText = block.text.trim();
       }
     }
 
-    // Check for tool calls
+    // --- Step 3: Check for tool calls ---
     const toolBlocks = responseContent.filter((b) => b.type === "tool_use");
+
     if (toolBlocks.length === 0) {
-      // No more tool calls — conversation is done
+      // Final response — print it nicely
+      if (assistantText) {
+        printAiResponse(assistantText);
+        conversation.addMessage("assistant", assistantText);
+      }
       break;
+    }
+
+    // --- There are more tool calls, print text and execute ---
+    if (assistantText) {
+      printAiResponse(assistantText);
     }
 
     // Add assistant's full response to conversation
     conversation.addMessage("assistant", responseContent);
 
-    // Execute tools with grouped display
-    console.log();
-    await handleToolCalls(toolBlocks);
+    // Execute tools
+    const toolResults = await handleToolCalls(toolBlocks);
 
     // Add tool results to conversation
     conversation.addMessage(
@@ -515,20 +701,10 @@ async function agentLoop(client, conversation, maxIterations = 50) {
     );
   }
 
-  if (iteration >= maxIterations) {
+  // Tip
+  if (!isAutoApprove()) {
     console.log(
-      UI.warn(
-        `\n  ${UI.icon.warn} Reached max iterations (${maxIterations}). Use /clear to start fresh.`,
-      ),
-    );
-  }
-
-  // If auto-approve is off and we did work, show summary
-  if (iteration > 1 && !isAutoApprove()) {
-    console.log(
-      UI.muted(
-        `  ${UI.icon.think} Tip: Use /auto to skip confirmations next time.`,
-      ),
+      `\n${PAD}${chalk.dim("💡 Tip: Use /auto to skip confirmations next time.")}`,
     );
   }
 }
@@ -551,15 +727,15 @@ You work in the project directory: ${process.cwd()}`;
 
   const conversation = new Conversation(systemPrompt);
 
+  // Welcome message
   console.log(
-    UI.muted(
-      `  ${UI.icon.star} Interactive mode. Type your request or / for commands.\n`,
-    ),
+    `${PAD}${chalk.dim("✦ Interactive mode. Send a message or type / for commands.")}`,
   );
+  console.log();
 
   while (true) {
     createRlInterface();
-    const input = await rlQuestion(chalk.cyan("  > "));
+    const input = await rlQuestion(`${PAD}${chalk.hex("#A5D6A7")("> ")}`);
 
     if (!input) continue;
 
@@ -569,7 +745,14 @@ You work in the project directory: ${process.cwd()}`;
       switch (cmd) {
         case "exit":
         case "quit":
-          console.log(UI.success("\n  Goodbye!"));
+          console.log(
+            `\n${PAD}${chalk.hex("#81C784")("┌─")} ${UI.success("Goodbye!")} ${chalk.hex("#81C784")("─".repeat(Math.max(TERM_WIDTH - 20, 4)))}`,
+          );
+          console.log(
+            `${PAD}${chalk.hex("#81C784")("└")}${chalk
+              .hex("#81C784")("─")
+              .repeat(TERM_WIDTH - 2)}`,
+          );
           process.exit(0);
 
         case "help":
@@ -578,7 +761,8 @@ You work in the project directory: ${process.cwd()}`;
 
         case "clear":
           conversation.messages = [];
-          console.log(UI.info("  Conversation cleared."));
+          console.log(`\n${PAD}${UI.info("🧹 Conversation cleared.")}`);
+          console.log();
           break;
 
         case "auto": {
@@ -586,10 +770,9 @@ You work in the project directory: ${process.cwd()}`;
           setAutoApprove(newVal);
           setConfigAutoApprove(newVal);
           console.log(
-            newVal
-              ? UI.success(`  ${UI.icon.check} Auto-approve: ON`)
-              : UI.info(`  Auto-approve: OFF`),
+            `\n${PAD}${newVal ? UI.success("✓ Auto-approve: ON") : UI.info("Auto-approve: OFF")}`,
           );
+          console.log();
           break;
         }
 
@@ -597,42 +780,48 @@ You work in the project directory: ${process.cwd()}`;
           if (args.length > 0) {
             setModel(args[0]);
             console.log(
-              UI.success(
-                `  ${UI.icon.check} Model set to: ${chalk.cyan(args[0])}`,
-              ),
+              `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(args[0])}`)}`,
             );
           } else {
-            console.log(UI.info(`  Current model: ${chalk.cyan(getModel())}`));
+            console.log(
+              `\n${PAD}${UI.info(`Current model: ${chalk.cyan(getModel())}`)}`,
+            );
           }
+          console.log();
           break;
 
         case "key":
           if (args.length > 0) {
             setApiKey(args[0]);
-            console.log(UI.success(`  ${UI.icon.check} API key saved.`));
+            console.log(`\n${PAD}${UI.success("✓ API key saved.")}`);
           } else {
             const key = getApiKey();
             console.log(
-              UI.info(
-                `  API key: ${key ? chalk.cyan(key.substring(0, 8) + "...") : chalk.yellow("(not set)")}`,
-              ),
+              `\n${PAD}${UI.info(`API key: ${key ? chalk.cyan(key.substring(0, 8) + "...") : chalk.yellow("(not set)")}`)}`,
             );
           }
+          console.log();
           break;
 
         default:
+          console.log(`\n${PAD}${UI.error(`Unknown command: /${cmd}`)}`);
           console.log(
-            UI.error(
-              `  Unknown command: /${cmd}. Type / or /help for commands.`,
-            ),
+            `${PAD}${chalk.dim("Type / to see available commands.")}`,
           );
+          console.log();
       }
       continue;
     }
 
-    // Send user message to agent
+    // Print user message in bubble
+    printUserMessage(input);
+
+    // Send to agent
     conversation.addMessage("user", input);
     await agentLoop(client, conversation);
+
+    // Spacer after response
+    console.log();
   }
 }
 
@@ -648,24 +837,28 @@ Work directory: ${process.cwd()}`;
   const conversation = new Conversation(systemPrompt);
   conversation.addMessage("user", prompt);
 
+  printUserMessage(prompt);
   await agentLoop(client, conversation);
 }
 
 // ─── Entry point ────────────────────────────────────────────────────────────
 
 async function main() {
-  printBanner();
-
-  // Check for --help and --version flags first
+  // Check for --help and --version first
   const args = process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) {
     printHelp();
     process.exit(0);
   }
   if (args.includes("--version") || args.includes("-v")) {
-    console.log(UI.info("deepseek-code v1.0.0"));
+    console.log("deepseek-code v1.0.0");
     process.exit(0);
   }
+
+  // Print banner
+  console.clear();
+  printBanner();
+  printStatus();
 
   // Resolve API key
   let apiKey = getApiKey();
@@ -697,16 +890,6 @@ async function main() {
     apiKey: apiKey,
   });
 
-  // Show status
-  console.log(`  ${UI.muted("Model")}: ${UI.code(getModel())}`);
-  console.log(
-    `  ${UI.muted("Max tokens")}: ${UI.code(String(getMaxTokens()))}`,
-  );
-  console.log(
-    `  ${UI.muted("Auto-approve")}: ${isAutoApprove() ? UI.success("ON") : UI.info("OFF")}`,
-  );
-  console.log(`  ${UI.muted("Work dir")}: ${UI.dim(process.cwd())}\n`);
-
   // Route to single prompt or REPL
   const filteredArgs = args.filter((a) => !a.startsWith("-"));
   if (filteredArgs.length > 0) {
@@ -717,6 +900,6 @@ async function main() {
 }
 
 main().catch(async (err) => {
-  console.error(UI.error(`\n  ${UI.icon.cross} Fatal error:`), err);
+  console.error(`\n${PAD}${UI.error(`✗ Fatal error: ${err.message}`)}`);
   process.exit(1);
 });
