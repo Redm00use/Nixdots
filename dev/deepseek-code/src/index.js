@@ -14,7 +14,7 @@
 
 import Anthropic from "@anthropic-ai/sdk";
 import chalk from "chalk";
-import { createInterface } from "readline";
+import { createInterface, cursorTo, moveCursor, clearLine } from "readline";
 import { execSync } from "child_process";
 import { statSync } from "fs";
 import { tools as toolMap, setAutoApprove } from "./tools.js";
@@ -247,24 +247,61 @@ function spinnerFrames() {
   return ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 }
 
+function pulsingBarFrames() {
+  return [
+    "▰▰▰▰▰▰▰▰▰▰",
+    "▰▰▰▰▰▰▰▰▰▱",
+    "▰▰▰▰▰▰▰▰▱▱",
+    "▰▰▰▰▰▰▰▱▱▱",
+    "▰▰▰▰▰▰▱▱▱▱",
+    "▰▰▰▰▰▱▱▱▱▱",
+    "▰▰▰▰▱▱▱▱▱▱",
+    "▰▰▰▱▱▱▱▱▱▱",
+    "▰▰▱▱▱▱▱▱▱▱",
+    "▰▱▱▱▱▱▱▱▱▱",
+    "▱▱▱▱▱▱▱▱▱▱",
+    "▱▱▱▱▱▱▱▱▱▰",
+    "▱▱▱▱▱▱▱▱▰▰",
+    "▱▱▱▱▱▱▱▰▰▰",
+    "▱▱▱▱▱▱▰▰▰▰",
+    "▱▱▱▱▱▰▰▰▰▰",
+    "▱▱▱▱▰▰▰▰▰▰",
+    "▱▱▱▰▰▰▰▰▰▰",
+    "▱▱▰▰▰▰▰▰▰▰",
+    "▱▰▰▰▰▰▰▰▰▰",
+  ];
+}
+
 async function withSpinner(message, fn) {
   if (process.stdout.isTTY) {
-    const frames = spinnerFrames();
+    const frames = pulsingBarFrames();
+    const barColor = chalk.hex("#4FC3F7");
+    const dimColor = chalk.hex("#1A237E");
+    const w = getTermWidth();
+    const barLen = Math.min(20, Math.floor((w - 20) / 2));
     let i = 0;
-    process.stdout.write(
-      `\r${PAD}${chalk.hex("#4FC3F7")(frames[0])} ${chalk.dim(message)}`,
-    );
+
+    function render() {
+      const bar = frames[i];
+      const trimmed = barLen < 20 ? bar.substring(0, barLen) : bar;
+      const half = Math.floor(trimmed.length / 2);
+      const left = trimmed.substring(0, half);
+      const right = trimmed.substring(half);
+      const colored = barColor(left) + dimColor(right);
+      process.stdout.write(`\r${PAD}${colored} ${chalk.dim(message)}`);
+    }
+
+    render();
     const interval = setInterval(() => {
       i = (i + 1) % frames.length;
-      process.stdout.write(
-        `\r${PAD}${chalk.hex("#4FC3F7")(frames[i])} ${chalk.dim(message)}`,
-      );
-    }, 80);
+      render();
+    }, 60);
     try {
       const result = await fn();
       clearInterval(interval);
+      const doneBar = barColor("▰".repeat(barLen));
       process.stdout.write(
-        `\r${PAD}${UI.success(UI.icon.check)} ${chalk.dim(message)}\n`,
+        `\r${PAD}${doneBar} ${UI.success(UI.icon.check)} ${chalk.dim(message)}\n`,
       );
       return result;
     } catch (err) {
@@ -687,65 +724,66 @@ function printAiResponse(text) {
   );
 }
 
-// ─── Print tool call results ─────────────────────────────────────────────────
+// ─── Tool panel — simple redraw ─────────────────────────────────────────────
 
 async function handleToolCalls(contentBlocks) {
   const results = [];
 
-  // Separate tool calls by type
-  const readCalls = [];
-  const writeCalls = [];
-  const bashCalls = [];
-  const otherCalls = [];
+  const allCalls = contentBlocks.filter((b) => b.type === "tool_use");
+  if (allCalls.length === 0) return results;
 
-  for (const block of contentBlocks) {
-    if (block.type === "tool_use") {
-      const { name } = block;
-      if (
-        [
-          "read_file",
-          "read_file_range",
-          "list_directory",
-          "get_file_info",
-          "grep",
-          "find_path",
-          "glob",
-        ].includes(name)
-      ) {
-        readCalls.push(block);
-      } else if (
-        [
-          "write_file",
-          "edit_file",
-          "create_directory",
-          "move_path",
-          "delete_path",
-        ].includes(name)
-      ) {
-        writeCalls.push(block);
-      } else if (name === "bash") {
-        bashCalls.push(block);
-      } else {
-        otherCalls.push(block);
-      }
+  const barColor = chalk.hex("#78909C");
+  const header = `${PAD}${chalk.dim("┌─ tools ────────────────────────────────────")}`;
+  const footer = `${PAD}${chalk.dim("└────────────────────────────────────────────")}`;
+  const isTTY = process.stdout.isTTY;
+
+  // Store lines for redraw
+  const lines = [];
+
+  // Initial tool state — all "waiting"
+  for (let i = 0; i < allCalls.length; i++) {
+    lines.push(`${barColor("│")} ${chalk.dim("  ·  waiting")}`);
+  }
+
+  function redraw(extraLine) {
+    if (!isTTY) return;
+    // Move cursor up by total lines + extra lines
+    const total = lines.length + 2 + (extraLine ? 1 : 0);
+    moveCursor(process.stdout, 0, -total);
+    clearLine(process.stdout, 0);
+    console.log(header);
+    for (const l of lines) {
+      console.log(`${PAD}${l}`);
+    }
+    console.log(footer);
+    if (extraLine) {
+      console.log(extraLine);
     }
   }
 
-  const allCalls = [...readCalls, ...writeCalls, ...bashCalls, ...otherCalls];
-
-  // Tool header
-  if (allCalls.length > 0) {
-    console.log(
-      `${PAD}${chalk.dim("┌─ tools ────────────────────────────────────")}`,
-    );
+  function updateLine(idx, text) {
+    lines[idx] = text;
+    redraw();
   }
 
+  // Initial draw
+  console.log(header);
+  for (const l of lines) {
+    console.log(`${PAD}${l}`);
+  }
+  console.log(footer);
+
+  // Execute tools
   for (let i = 0; i < allCalls.length; i++) {
     const block = allCalls[i];
     const { name, id, input } = block;
     const toolDef = toolMap[name];
 
     if (!toolDef) {
+      updateLine(
+        i,
+        `${barColor("│")} ${UI.error("✗")} ${chalk.dim(`Unknown: ${name}`)}`,
+      );
       results.push({
         type: "tool_result",
         tool_use_id: id,
@@ -754,68 +792,38 @@ async function handleToolCalls(contentBlocks) {
       continue;
     }
 
-    const icon = getToolIcon(name);
-    const label = name.replace(/_/g, " ");
-    const argsStr = input
-      ? Object.entries(input)
-          .map(([k, v]) => `${k}=${JSON.stringify(truncateArg(k, v))}`)
-          .join(", ")
-      : "";
-
-    if (name === "bash") {
-      const cmd = input?.command || "";
-      console.log(
-        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${chalk.yellow(cmd.length > 90 ? cmd.substring(0, 87) + "..." : cmd)}`,
-      );
-    } else {
-      // Add file icon for file-related tools
-      const filePath = input?.path || input?.source || "";
-      const fileIcon = filePath ? getFileIcon(filePath) + " " : "";
-      console.log(
-        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${fileIcon}${chalk.hex("#B0BEC5")(label)}  ${chalk.dim(argsStr)}`,
-      );
-    }
+    // Running state
+    updateLine(
+      i,
+      `${barColor("│")} ${chalk.hex("#4FC3F7")("⠿")} ${chalk.dim("running...")}`,
+    );
 
     try {
       const result = await toolDef.handler(input);
+
+      let line = `${barColor("│")} `;
       if (result.success) {
+        line += UI.success("✓") + " ";
         if (isReadTool(name) && result.result && result.result.length < 120) {
-          // Show file icon in results
-          const filePath = input?.path || "";
-          const icon = filePath ? getFileIcon(filePath) + " " : "";
-          console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${icon}${chalk.dim(result.result)}`,
-          );
+          const fp = input?.path || "";
+          const fi = fp ? getFileIcon(fp) + " " : "";
+          line += `${fi}${chalk.dim(result.result)}`;
         } else if (isReadTool(name)) {
-          const sizeInfo = result.result
-            ? chalk.dim(` (${result.result.length} chars)`)
-            : "";
-          console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Read${sizeInfo}`)}`,
-          );
+          const s = result.result ? ` (${result.result.length} chars)` : "";
+          line += chalk.dim(`Read${s}`);
         } else if (name === "write_file" || name === "edit_file") {
-          const filePath = input?.path || "";
-          const fileIcon = filePath ? getFileIcon(filePath) + " " : "";
-          console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${fileIcon}${chalk.dim(result.result || "Written")}`,
-          );
+          const fp = input?.path || "";
+          const fi = fp ? getFileIcon(fp) + " " : "";
+          line += `${fi}${chalk.dim(result.result || "Written")}`;
         } else if (name === "bash") {
-          // Show first result line as preview
-          const output = result.result || "";
-          const firstLine = output.split("\n")[0] || "";
-          if (firstLine.length > 0 && firstLine.length < 80) {
-            console.log(
-              `${PAD}${chalk.hex("#78909C")("│")}   ${UI.icon.arrow} ${chalk.dim(firstLine)}`,
-            );
-          } else {
-            console.log(
-              `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Done (${output.length} chars)`)}`,
-            );
-          }
+          const out = result.result || "";
+          const fl = out.split("\n")[0] || "";
+          line +=
+            fl && fl.length < 80
+              ? chalk.dim(fl)
+              : chalk.dim(`Done (${out.length} chars)`);
         } else {
-          console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(result.result || "Succeeded")}`,
-          );
+          line += chalk.dim(result.result || "Succeeded");
         }
         results.push({
           type: "tool_result",
@@ -823,9 +831,7 @@ async function handleToolCalls(contentBlocks) {
           content: result.result || "(completed)",
         });
       } else {
-        console.log(
-          `${PAD}${chalk.hex("#78909C")("│")}   ${UI.error(UI.icon.cross)} ${chalk.dim(result.error)}`,
-        );
+        line += `${UI.error("✗")} ${chalk.dim(result.error)}`;
         results.push({
           type: "tool_result",
           tool_use_id: id,
@@ -833,9 +839,11 @@ async function handleToolCalls(contentBlocks) {
           is_error: true,
         });
       }
+      updateLine(i, line);
     } catch (err) {
-      console.log(
-        `${PAD}${chalk.hex("#78909C")("│")}   ${UI.error(UI.icon.cross)} ${chalk.dim(err.message)}`,
+      updateLine(
+        i,
+        `${barColor("│")} ${UI.error("✗")} ${chalk.dim(err.message)}`,
       );
       results.push({
         type: "tool_result",
@@ -844,12 +852,6 @@ async function handleToolCalls(contentBlocks) {
         is_error: true,
       });
     }
-  }
-
-  if (allCalls.length > 0) {
-    console.log(
-      `${PAD}${chalk.dim("└────────────────────────────────────────────")}`,
-    );
   }
 
   return results;
