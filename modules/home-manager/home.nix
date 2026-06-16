@@ -181,9 +181,6 @@ in
       XKB_DEFAULT_OPTIONS = "led:scroll";
       XDG_ICON_THEME = "Papirus-Dark";
       ICON_THEME = "Papirus-Dark";
-      ANTHROPIC_API_KEY = "sk-68e47bdf8ee449ed878d116426abdf80";
-      ANTHROPIC_BASE_URL = "https://api.deepseek.com/anthropic";
-      ANTHROPIC_MODEL = "deepseek-chat";
     };
 
     file.".face".source = ../../assets/profile.png;

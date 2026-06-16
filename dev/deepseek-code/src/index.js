@@ -724,7 +724,7 @@ function printAiResponse(text) {
   );
 }
 
-// ─── Tool panel — simple redraw ─────────────────────────────────────────────
+// ─── Tool panel — sequential, no spam ──────────────────────────────────────
 
 async function handleToolCalls(contentBlocks) {
   const results = [];
@@ -735,54 +735,19 @@ async function handleToolCalls(contentBlocks) {
   const barColor = chalk.hex("#78909C");
   const header = `${PAD}${chalk.dim("┌─ tools ────────────────────────────────────")}`;
   const footer = `${PAD}${chalk.dim("└────────────────────────────────────────────")}`;
-  const isTTY = process.stdout.isTTY;
 
-  // Store lines for redraw
-  const lines = [];
-
-  // Initial tool state — all "waiting"
-  for (let i = 0; i < allCalls.length; i++) {
-    lines.push(`${barColor("│")} ${chalk.dim("  ·  waiting")}`);
-  }
-
-  function redraw(extraLine) {
-    if (!isTTY) return;
-    // Move cursor up by total lines + extra lines
-    const total = lines.length + 2 + (extraLine ? 1 : 0);
-    moveCursor(process.stdout, 0, -total);
-    clearLine(process.stdout, 0);
-    console.log(header);
-    for (const l of lines) {
-      console.log(`${PAD}${l}`);
-    }
-    console.log(footer);
-    if (extraLine) {
-      console.log(extraLine);
-    }
-  }
-
-  function updateLine(idx, text) {
-    lines[idx] = text;
-    redraw();
-  }
-
-  // Initial draw
+  // Print header once
   console.log(header);
-  for (const l of lines) {
-    console.log(`${PAD}${l}`);
-  }
-  console.log(footer);
 
-  // Execute tools
+  // Execute each tool, print result immediately
   for (let i = 0; i < allCalls.length; i++) {
     const block = allCalls[i];
     const { name, id, input } = block;
     const toolDef = toolMap[name];
 
     if (!toolDef) {
-      updateLine(
-        i,
-        `${barColor("│")} ${UI.error("✗")} ${chalk.dim(`Unknown: ${name}`)}`,
+      console.log(
+        `${PAD}${barColor("│")} ${UI.error("✗")} ${chalk.dim(`Unknown: ${name}`)}`,
       );
       results.push({
         type: "tool_result",
@@ -792,16 +757,19 @@ async function handleToolCalls(contentBlocks) {
       continue;
     }
 
-    // Running state
-    updateLine(
-      i,
-      `${barColor("│")} ${chalk.hex("#4FC3F7")("⠿")} ${chalk.dim("running...")}`,
+    // Print running indicator
+    process.stdout.write(
+      `\r${PAD}${barColor("│")} ${chalk.hex("#4FC3F7")("⠿")} ${chalk.dim("running...")}`,
     );
 
     try {
       const result = await toolDef.handler(input);
 
-      let line = `${barColor("│")} `;
+      // Clear the running line and print result
+      process.stdout.write(`\r`);
+      clearLine(process.stdout, 0);
+
+      let line = `${PAD}${barColor("│")} `;
       if (result.success) {
         line += UI.success("✓") + " ";
         if (isReadTool(name) && result.result && result.result.length < 120) {
@@ -825,25 +793,24 @@ async function handleToolCalls(contentBlocks) {
         } else {
           line += chalk.dim(result.result || "Succeeded");
         }
-        results.push({
-          type: "tool_result",
-          tool_use_id: id,
-          content: result.result || "(completed)",
-        });
       } else {
         line += `${UI.error("✗")} ${chalk.dim(result.error)}`;
-        results.push({
-          type: "tool_result",
-          tool_use_id: id,
-          content: `Error: ${result.error}`,
-          is_error: true,
-        });
       }
-      updateLine(i, line);
+      console.log(line);
+
+      results.push({
+        type: "tool_result",
+        tool_use_id: id,
+        content: result.success
+          ? result.result || "(completed)"
+          : `Error: ${result.error}`,
+        ...(result.success ? {} : { is_error: true }),
+      });
     } catch (err) {
-      updateLine(
-        i,
-        `${barColor("│")} ${UI.error("✗")} ${chalk.dim(err.message)}`,
+      process.stdout.write(`\r`);
+      clearLine(process.stdout, 0);
+      console.log(
+        `${PAD}${barColor("│")} ${UI.error("✗")} ${chalk.dim(err.message)}`,
       );
       results.push({
         type: "tool_result",
@@ -853,6 +820,9 @@ async function handleToolCalls(contentBlocks) {
       });
     }
   }
+
+  // Print footer once
+  console.log(footer);
 
   return results;
 }

@@ -32,7 +32,7 @@
         ll = "eza -lh --icons=auto";
         ff = "fastfetch";
         clear = "clear && printf $'\\033c'";
-        d = "deepseek-code";
+        c = "claude";
       };
 
     initContent = ''

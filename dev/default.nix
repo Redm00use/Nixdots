@@ -7,6 +7,42 @@
 }:
 let
   isDesktop = role == "desktop";
+
+  commonVars = ''
+    export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
+    export ANTHROPIC_AUTH_TOKEN="sk-68e47bdf8ee449ed878d116426abdf80"
+    export CLAUDE_CODE_EFFORT_LEVEL="max"
+
+    if [ ! -f "$HOME/.npm-global/lib/node_modules/@anthropic-ai/claude-code/package.json" ]; then
+      npm install -g @anthropic-ai/claude-code@"2.1.178" --no-audit --no-fund 2>&1
+    fi
+  '';
+
+  mkClaude = name: model: pkgs.writeShellApplication {
+    inherit name;
+    runtimeInputs = [ pkgs.nodejs pkgs.steam-run ];
+    text = ''
+      ${commonVars}
+      export ANTHROPIC_MODEL="${model}"
+      export ANTHROPIC_DEFAULT_OPUS_MODEL="deepseek-v4-pro"
+      export ANTHROPIC_DEFAULT_SONNET_MODEL="deepseek-v4-flash"
+      export ANTHROPIC_DEFAULT_HAIKU_MODEL="deepseek-v4-flash"
+      export CLAUDE_CODE_SUBAGENT_MODEL="deepseek-v4-flash"
+
+      CLI_PATH="$HOME/.npm-global/lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe"
+
+      exec steam-run "$CLI_PATH" "$@"
+    '';
+  };
+
+  claudePackages = [
+    (mkClaude "claude" "deepseek-v4-pro")
+    (mkClaude "c-pro" "deepseek-v4-pro")
+    (mkClaude "c-flash" "deepseek-v4-flash")
+    (mkClaude "c-chat" "deepseek-chat")
+    (mkClaude "c-reasoner" "deepseek-reasoner")
+    (mkClaude "c-r" "deepseek-reasoner")
+  ];
 in
 {
   extraPackages =
@@ -26,14 +62,8 @@ in
       gnumake
       shfmt
       lazygit
-      (pkgs.writeShellApplication {
-        name = "deepseek-code";
-        runtimeInputs = [ pkgs.nodejs ];
-        text = ''
-          exec node /home/kotlin/nixdots/dev/deepseek-code/src/index.js "$@"
-        '';
-      })
     ]
+    ++ claudePackages
     ++ pkgs.lib.optionals isDesktop [
       godot-mono
       unstable.zed-editor

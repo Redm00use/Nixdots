@@ -5,7 +5,7 @@
   ...
 }:
 {
-  # Zed Editor — settings with DeepSeek V4 Pro models
+  # Zed Editor — DeepSeek models (chat + reasoner) via built-in DeepSeek provider
   xdg.configFile."zed/settings.json" = {
     force = true;
     text = builtins.toJSON {
@@ -66,7 +66,7 @@
     };
   };
 
-  # Environment variable for DeepSeek API key
+  # DeepSeek API key for Zed's built-in DeepSeek provider
   home.sessionVariables = {
     DEEP_SEEK_API_KEY = "sk-68e47bdf8ee449ed878d116426abdf80";
   };
