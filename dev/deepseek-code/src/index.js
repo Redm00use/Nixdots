@@ -9,11 +9,14 @@
  * - Interactive REPL with command palette
  * - Works with any Anthropic-compatible API
  * - Beautiful Claude Code-style UI with animations
+ * - Syntax highlighting, progress bar, git status, file preview
  */
 
 import Anthropic from "@anthropic-ai/sdk";
 import chalk from "chalk";
 import { createInterface } from "readline";
+import { execSync } from "child_process";
+import { statSync } from "fs";
 import { tools as toolMap, setAutoApprove } from "./tools.js";
 import {
   getApiKey,
@@ -25,6 +28,154 @@ import {
   isAutoApprove,
   setAutoApprove as setConfigAutoApprove,
 } from "./config.js";
+
+// ─── Lazy imports (loaded on demand) ─────────────────────────────────────────
+
+let _highlight = null;
+let _progress = null;
+
+async function getHighlight() {
+  if (!_highlight) {
+    _highlight = (await import("cli-highlight")).highlight;
+  }
+  return _highlight;
+}
+
+async function getProgress() {
+  if (!_progress) {
+    _progress = (await import("cli-progress")).SingleBar;
+  }
+  return _progress;
+}
+
+// ─── Syntax highlight helpers ────────────────────────────────────────────────
+
+const CODE_LANG_MAP = {
+  js: "javascript",
+  jsx: "javascript",
+  ts: "typescript",
+  tsx: "typescript",
+  nix: "nix",
+  py: "python",
+  rs: "rust",
+  go: "go",
+  rs: "rust",
+  java: "java",
+  kt: "kotlin",
+  css: "css",
+  html: "html",
+  json: "json",
+  yaml: "yaml",
+  yml: "yaml",
+  toml: "toml",
+  sh: "bash",
+  bash: "bash",
+  zsh: "bash",
+  lua: "lua",
+  sql: "sql",
+  md: "markdown",
+  xml: "xml",
+  kdl: "kdl",
+  rasi: "css",
+};
+
+async function highlightCode(code, lang) {
+  try {
+    const hl = await getHighlight();
+    const mapped = CODE_LANG_MAP[lang] || lang || "bash";
+    return hl(code, { language: mapped, ignoreIllegals: true });
+  } catch {
+    return code;
+  }
+}
+
+function detectLang(line) {
+  const m = line.match(/```(\w+)/);
+  return m ? m[1] : null;
+}
+
+// ─── Progress bar ────────────────────────────────────────────────────────────
+
+async function withProgressBar(total, message, fn) {
+  if (!process.stdout.isTTY || total < 2) return fn();
+  const ProgressBar = await getProgress();
+  const bar = new ProgressBar({
+    format: `${PAD}${chalk.hex("#4FC3F7")("{bar}")} {percentage}% | {value}/{total} | ${chalk.dim(message)}`,
+    barCompleteChar: "█",
+    barIncompleteChar: "░",
+    hideCursor: true,
+  });
+  bar.start(total, 0);
+  try {
+    const result = await fn((p) => bar.update(p));
+    bar.stop();
+    process.stdout.write(`\r${PAD}${chalk.green("✓")} ${chalk.dim(message)}\n`);
+    return result;
+  } catch (err) {
+    bar.stop();
+    throw err;
+  }
+}
+
+// ─── Git status helper ───────────────────────────────────────────────────────
+
+function getGitStatus() {
+  try {
+    const status = execSync("git status --porcelain 2>/dev/null", {
+      encoding: "utf-8",
+      timeout: 2000,
+      cwd: process.cwd(),
+    });
+    const lines = status.split("\n").filter(Boolean);
+    if (lines.length === 0)
+      return { dirty: false, count: 0, label: chalk.green("clean") };
+    const modified = lines.filter(
+      (l) => l.startsWith(" M") || l.startsWith("M "),
+    ).length;
+    const added = lines.filter(
+      (l) => l.startsWith("??") || l.startsWith("A "),
+    ).length;
+    const deleted = lines.filter(
+      (l) => l.startsWith(" D") || l.startsWith("D "),
+    ).length;
+    const parts = [];
+    if (modified) parts.push(chalk.yellow(`~${modified}`));
+    if (added) parts.push(chalk.green(`+${added}`));
+    if (deleted) parts.push(chalk.red(`-${deleted}`));
+    return { dirty: true, count: lines.length, label: parts.join(" ") };
+  } catch {
+    return { dirty: false, count: 0, label: chalk.dim("no git") };
+  }
+}
+
+// ─── File icon helper ────────────────────────────────────────────────────────
+
+const FILE_ICONS = {
+  ".nix": chalk.hex("#7EC8E3")("❄"),
+  ".js": chalk.yellow(""),
+  ".ts": chalk.blue(""),
+  ".py": chalk.blue(""),
+  ".rs": chalk.hex("#DEA584")(""),
+  ".go": chalk.cyan(""),
+  ".java": chalk.hex("#ED8B00")(""),
+  ".kt": chalk.hex("#7F52FF")(""),
+  ".css": chalk.hex("#42A5F5")(""),
+  ".html": chalk.hex("#E44D26")(""),
+  ".json": chalk.yellow(""),
+  ".yaml": chalk.hex("#6CB6FF")(""),
+  ".toml": chalk.hex("#9C27B0")(""),
+  ".md": chalk.blue(""),
+  ".sh": chalk.green(""),
+  ".lua": chalk.hex("#000080")(""),
+  ".rasi": chalk.hex("#FFD54F")(""),
+  ".kdl": chalk.magenta(""),
+  ".lock": chalk.dim(""),
+};
+
+function getFileIcon(filePath) {
+  const ext = filePath.substring(filePath.lastIndexOf("."));
+  return FILE_ICONS[ext] || chalk.dim("");
+}
 
 // ─── Terminal width ─────────────────────────────────────────────────────────
 
@@ -79,6 +230,10 @@ const UI = {
 };
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function getTermWidth() {
+  return Math.min(process.stdout.columns || 120, 120);
+}
 
 function formatTokens(n) {
   if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
@@ -141,27 +296,41 @@ async function typeText(text) {
 function printBanner() {
   const title = `${chalk.hex("#4FC3F7").bold("DeepSeek Code")}`;
   const subtitle = chalk.dim("Claude Code-style agent powered by DeepSeek");
+  const w = getTermWidth();
 
   // Top border
   console.log(
     center(
       `${chalk.hex("#81C784")("┌")}${chalk
         .hex("#81C784")("─")
-        .repeat(TERM_WIDTH - 2)}${chalk.hex("#81C784")("┐")}`,
+        .repeat(w - 2)}${chalk.hex("#81C784")("┐")}`,
     ),
   );
 
-  // Title line
+  // Title line with git status
+  const git = getGitStatus();
+  const gitLabel = git.dirty
+    ? `${chalk.dim("git ")}${git.label}`
+    : `${chalk.dim("git ")}${git.label}`;
+  const titleLine = `${chalk.hex("#81C784")("│")}  ${chalk.hex("#4FC3F7")("✦")}  ${title}  ${chalk.hex("#4FC3F7")("✦")}`;
+  const titleVisible = titleLine.replace(/\x1b\[[0-9;]*m/g, "");
+  const gitStr = ` ${gitLabel}`;
+  const padding =
+    w -
+    2 -
+    titleVisible.length -
+    gitStr.replace(/\x1b\[[0-9;]*m/g, "").length -
+    2;
   console.log(
     center(
-      `${chalk.hex("#81C784")("│")}  ${chalk.hex("#4FC3F7")("✦")}  ${title}  ${chalk.hex("#4FC3F7")("✦")}  ${chalk.hex("#81C784")("│".padStart(TERM_WIDTH - 2 - title.replace(/\x1b\[[0-9;]*m/g, "").length - 10))}`,
+      `${titleLine}${" ".repeat(Math.max(padding, 1))}${gitStr} ${chalk.hex("#81C784")("│")}`,
     ),
   );
 
   // Subtitle
   console.log(
     center(
-      `${chalk.hex("#81C784")("│")}  ${subtitle}  ${chalk.hex("#81C784")("│".padStart(TERM_WIDTH - 2 - subtitle.length - 2))}`,
+      `${chalk.hex("#81C784")("│")}  ${subtitle}  ${chalk.hex("#81C784")("│".padStart(w - 2 - subtitle.length - 2))}`,
     ),
   );
 
@@ -170,7 +339,7 @@ function printBanner() {
     center(
       `${chalk.hex("#81C784")("└")}${chalk
         .hex("#81C784")("─")
-        .repeat(TERM_WIDTH - 2)}${chalk.hex("#81C784")("┘")}`,
+        .repeat(w - 2)}${chalk.hex("#81C784")("┘")}`,
     ),
   );
 
@@ -441,8 +610,45 @@ function printAiResponse(text) {
   // Content with left border
   const lines = text.split("\n");
   const label = `${PAD}${chalk.hex("#4FC3F7")("│")}`;
+  let inCodeBlock = false;
+  let codeLang = "";
+  let codeLines = [];
+
+  function flushCodeBlock() {
+    if (codeLines.length === 0) return;
+    const code = codeLines.join("\n");
+    highlightCode(code, codeLang).then((highlighted) => {
+      const hlLines = highlighted.split("\n");
+      for (const hlLine of hlLines) {
+        console.log(`${label} ${hlLine}`);
+      }
+    });
+    codeLines = [];
+    codeLang = "";
+  }
+
   for (const line of lines) {
-    // Detect headings (lines starting with #)
+    if (line.startsWith("```")) {
+      if (inCodeBlock) {
+        flushCodeBlock();
+        console.log(`${label} ${chalk.hex("#78909C")("└")}${chalk.dim("```")}`);
+        inCodeBlock = false;
+      } else {
+        codeLang = detectLang(line);
+        console.log(
+          `${label} ${chalk.hex("#78909C")("┌")}${chalk.dim(codeLang ? ` ${codeLang}` : " code")}`,
+        );
+        inCodeBlock = true;
+      }
+      continue;
+    }
+
+    if (inCodeBlock) {
+      codeLines.push(line);
+      continue;
+    }
+
+    // Detect headings
     if (line.startsWith("# ")) {
       console.log(
         `${label} ${chalk.bold(chalk.hex("#FFD54F")(line.substring(2)))}`,
@@ -459,10 +665,7 @@ function printAiResponse(text) {
       console.log(
         `${label} ${chalk.hex("#B39DDB")("·")} ${chalk.white(line.substring(2))}`,
       );
-    } else if (line.startsWith("```")) {
-      console.log(`${label} ${chalk.hex("#78909C")("┌")}${chalk.dim(" code")}`);
     } else if (line.match(/^[a-zA-Z]/) && line.includes("`")) {
-      // Inline code
       const formatted = line.replace(/`([^`]+)`/g, (m, c) => chalk.cyan(c));
       console.log(`${label} ${chalk.white(formatted)}`);
     } else {
@@ -470,9 +673,15 @@ function printAiResponse(text) {
     }
   }
 
+  // Flush any remaining code block at end
+  if (inCodeBlock) {
+    flushCodeBlock();
+    console.log(`${label} ${chalk.hex("#78909C")("└")}${chalk.dim("```")}`);
+  }
+
   // Bottom border
-  const labelLen = 2;
-  const remaining = TERM_WIDTH - PAD.length - labelLen - 2;
+  const w = getTermWidth();
+  const remaining = w - PAD.length - 2;
   console.log(
     `${PAD}${chalk.hex("#4FC3F7")("└")}${chalk.hex("#4FC3F7")("─").repeat(Math.max(remaining, 4))}`,
   );
@@ -556,11 +765,14 @@ async function handleToolCalls(contentBlocks) {
     if (name === "bash") {
       const cmd = input?.command || "";
       console.log(
-        `${PAD}${UI.warn("│")} ${icon} ${chalk.yellow(cmd.length > 90 ? cmd.substring(0, 87) + "..." : cmd)}`,
+        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${chalk.yellow(cmd.length > 90 ? cmd.substring(0, 87) + "..." : cmd)}`,
       );
     } else {
+      // Add file icon for file-related tools
+      const filePath = input?.path || input?.source || "";
+      const fileIcon = filePath ? getFileIcon(filePath) + " " : "";
       console.log(
-        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${chalk.hex("#B0BEC5")(label)}  ${chalk.dim(argsStr)}`,
+        `${PAD}${chalk.hex("#78909C")("│")} ${icon} ${fileIcon}${chalk.hex("#B0BEC5")(label)}  ${chalk.dim(argsStr)}`,
       );
     }
 
@@ -568,13 +780,38 @@ async function handleToolCalls(contentBlocks) {
       const result = await toolDef.handler(input);
       if (result.success) {
         if (isReadTool(name) && result.result && result.result.length < 120) {
+          // Show file icon in results
+          const filePath = input?.path || "";
+          const icon = filePath ? getFileIcon(filePath) + " " : "";
           console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.icon.arrow} ${chalk.dim(result.result)}`,
+            `${PAD}${chalk.hex("#78909C")("│")}   ${icon}${chalk.dim(result.result)}`,
           );
         } else if (isReadTool(name)) {
+          const sizeInfo = result.result
+            ? chalk.dim(` (${result.result.length} chars)`)
+            : "";
           console.log(
-            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Done (${result.result.length} chars)`)}`,
+            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Read${sizeInfo}`)}`,
           );
+        } else if (name === "write_file" || name === "edit_file") {
+          const filePath = input?.path || "";
+          const fileIcon = filePath ? getFileIcon(filePath) + " " : "";
+          console.log(
+            `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${fileIcon}${chalk.dim(result.result || "Written")}`,
+          );
+        } else if (name === "bash") {
+          // Show first result line as preview
+          const output = result.result || "";
+          const firstLine = output.split("\n")[0] || "";
+          if (firstLine.length > 0 && firstLine.length < 80) {
+            console.log(
+              `${PAD}${chalk.hex("#78909C")("│")}   ${UI.icon.arrow} ${chalk.dim(firstLine)}`,
+            );
+          } else {
+            console.log(
+              `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(`Done (${output.length} chars)`)}`,
+            );
+          }
         } else {
           console.log(
             `${PAD}${chalk.hex("#78909C")("│")}   ${UI.success(UI.icon.check)} ${chalk.dim(result.result || "Succeeded")}`,
@@ -635,13 +872,15 @@ async function agentLoop(client, conversation, maxIterations = 50) {
           ? "Thinking..."
           : `Thinking (step ${iteration}/${maxIterations})...`,
         async () => {
-          return await client.messages.create({
-            model: getModel(),
-            max_tokens: getMaxTokens(),
-            system: conversation.systemPrompt,
-            messages: conversation.getApiMessages(),
-            tools: buildAnthropicTools(),
-          });
+          return await client.messages
+            .stream({
+              model: getModel(),
+              max_tokens: getMaxTokens(),
+              system: conversation.systemPrompt,
+              messages: conversation.getApiMessages(),
+              tools: buildAnthropicTools(),
+            })
+            .finalMessage();
         },
       );
     } catch (err) {
