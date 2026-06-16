@@ -181,9 +181,11 @@ function printBanner() {
 // ─── Status bar ──────────────────────────────────────────────────────────────
 
 function printStatus() {
+  const model = getModel();
   const auto = isAutoApprove();
 
   const parts = [
+    chalk.dim("model ") + chalk.cyan(model),
     chalk.dim("auto ") +
       (auto ? UI.success("on") : chalk.hex("#7986CB")("off")),
     chalk.dim("tokens ") + chalk.cyan(formatTokens(getMaxTokens())),
@@ -848,23 +850,18 @@ You work in the project directory: ${process.cwd()}`;
                 });
                 if (custom) {
                   setModel(custom);
-                  console.log(
-                    `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(custom)}`)}`,
-                  );
                 }
               } else {
                 setModel(chosen);
-                console.log(
-                  `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(chosen)}`)}`,
-                );
               }
             } catch {
-              console.log(
-                `\n${PAD}${UI.info(`Current model: ${chalk.cyan(getModel())}`)}`,
-              );
+              // fallback
             }
           }
-          console.log();
+          // Redraw status bar after model change
+          process.stdout.write("\x1B[2J\x1B[H");
+          printBanner();
+          printStatus();
           break;
 
         case "tokens":
@@ -874,29 +871,33 @@ You work in the project directory: ${process.cwd()}`;
               console.log(
                 `\n${PAD}${UI.error("Invalid number. Use e.g. /tokens 65536")}`,
               );
-            } else {
-              setMaxTokens(num);
-              console.log(
-                `\n${PAD}${UI.success(`✓ Max tokens set to: ${chalk.cyan(formatTokens(num))}`)}`,
-              );
+              console.log();
+              break;
             }
-          } else {
-            const inquirer = await import("@inquirer/prompts");
-            const input = await inquirer.input({
-              message: "Enter max tokens:",
-              default: String(getMaxTokens()),
-              validate: (v) => {
-                const n = parseInt(v, 10);
-                return !isNaN(n) && n > 0 ? true : "Must be a positive number";
-              },
-            });
-            const num = parseInt(input, 10);
             setMaxTokens(num);
-            console.log(
-              `\n${PAD}${UI.success(`✓ Max tokens set to: ${chalk.cyan(formatTokens(num))}`)}`,
-            );
+          } else {
+            try {
+              const inquirer = await import("@inquirer/prompts");
+              const input = await inquirer.input({
+                message: "Enter max tokens:",
+                default: String(getMaxTokens()),
+                validate: (v) => {
+                  const n = parseInt(v, 10);
+                  return !isNaN(n) && n > 0
+                    ? true
+                    : "Must be a positive number";
+                },
+              });
+              const num = parseInt(input, 10);
+              setMaxTokens(num);
+            } catch {
+              // fallback
+            }
           }
-          console.log();
+          // Redraw status bar after tokens change
+          process.stdout.write("\x1B[2J\x1B[H");
+          printBanner();
+          printStatus();
           break;
 
         case "key":
