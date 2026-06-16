@@ -13,7 +13,7 @@ const config = new Conf({
     },
     maxTokens: {
       type: "number",
-      default: 8192,
+      default: 65536,
     },
     autoApprove: {
       type: "boolean",
@@ -62,6 +62,10 @@ export function isAutoApprove() {
 
 export function setAutoApprove(val) {
   config.set("autoApprove", val);
+}
+
+export function setMaxTokens(val) {
+  config.set("maxTokens", val);
 }
 
 export function getProjectRoot() {

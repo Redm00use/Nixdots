@@ -21,6 +21,7 @@ import {
   getMaxTokens,
   setApiKey,
   setModel,
+  setMaxTokens,
   isAutoApprove,
   setAutoApprove as setConfigAutoApprove,
 } from "./config.js";
@@ -76,6 +77,14 @@ const UI = {
     sparkle: "✨",
   },
 };
+
+// ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function formatTokens(n) {
+  if (n >= 1000000) return (n / 1000000).toFixed(1) + "M";
+  if (n >= 1000) return (n / 1000).toFixed(0) + "k";
+  return String(n);
+}
 
 // ─── Animated spinner ────────────────────────────────────────────────────────
 
@@ -172,14 +181,12 @@ function printBanner() {
 // ─── Status bar ──────────────────────────────────────────────────────────────
 
 function printStatus() {
-  const model = getModel();
   const auto = isAutoApprove();
 
   const parts = [
-    chalk.dim("model ") + chalk.cyan(model),
     chalk.dim("auto ") +
       (auto ? UI.success("on") : chalk.hex("#7986CB")("off")),
-    chalk.dim("tokens ") + chalk.cyan(String(getMaxTokens())),
+    chalk.dim("tokens ") + chalk.cyan(formatTokens(getMaxTokens())),
   ];
 
   const line = parts.join(chalk.dim("  ·  "));
@@ -220,8 +227,14 @@ const COMMANDS = [
   {
     name: "/model",
     value: "/model",
-    description: "Show or set the model name",
+    description: "Select a model from list or set manually",
     icon: "🧠",
+  },
+  {
+    name: "/tokens",
+    value: "/tokens",
+    description: "Show or set the max tokens limit",
+    icon: "📏",
   },
   {
     name: "/key",
@@ -287,7 +300,7 @@ ${center(chalk.cyan("deepseek-code") + " " + chalk.yellow("--help") + "   " + ch
 ${center(chalk.bold("Environment"))}
 ${center(chalk.cyan("DEEPSEEK_API_KEY") + "      " + chalk.dim("Your DeepSeek API key (required)"))}
 ${center(chalk.cyan("DEEPSEEK_MODEL") + "        " + chalk.dim("Model name (default: deepseek-v4-pro)"))}
-${center(chalk.cyan("DEEPSEEK_MAX_TOKENS") + "   " + chalk.dim("Max tokens (default: 8192)"))}
+${center(chalk.cyan("DEEPSEEK_MAX_TOKENS") + "   " + chalk.dim("Max tokens (default: 65536, supports up to 1M)"))}
 ${center(chalk.cyan("DEEPSEEK_AUTO_APPROVE") + " " + chalk.dim("Auto-approve mode (true/1/yes)"))}
 
 ${center(chalk.bold("Commands"))}
@@ -295,7 +308,8 @@ ${center(chalk.yellow("/exit") + "    " + chalk.dim("Exit the program"))}
 ${center(chalk.yellow("/help") + "    " + chalk.dim("Show this help"))}
 ${center(chalk.yellow("/clear") + "   " + chalk.dim("Clear conversation history"))}
 ${center(chalk.yellow("/auto") + "    " + chalk.dim("Toggle auto-approve mode"))}
-${center(chalk.yellow("/model") + "   " + chalk.dim("Show or set model name"))}
+${center(chalk.yellow("/model") + "   " + chalk.dim("Select a model or set manually"))}
+${center(chalk.yellow("/tokens") + "  " + chalk.dim("Show or set max tokens"))}
 ${center(chalk.yellow("/key") + "     " + chalk.dim("Show or set API key"))}
 
 ${center(chalk.bold("Examples"))}
@@ -783,8 +797,103 @@ You work in the project directory: ${process.cwd()}`;
               `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(args[0])}`)}`,
             );
           } else {
+            try {
+              const searchPrompt = (await import("@inquirer/search")).default;
+              const MODELS = [
+                {
+                  name: "deepseek-v4-flash (fast, cheap)",
+                  value: "deepseek-v4-flash",
+                  description:
+                    "Fast model — best for quick edits and simple tasks",
+                },
+                {
+                  name: "deepseek-v4-pro (powerful, reasoning)",
+                  value: "deepseek-v4-pro",
+                  description:
+                    "Full reasoning model — best for complex tasks and refactoring",
+                },
+                {
+                  name: "deepseek-chat (latest chat)",
+                  value: "deepseek-chat",
+                  description: "Latest chat-optimized DeepSeek model",
+                },
+                {
+                  name: "deepseek-reasoner (thinking)",
+                  value: "deepseek-reasoner",
+                  description: "Reasoning model with chain-of-thought",
+                },
+                {
+                  name: "──── custom ────",
+                  value: null,
+                  description: "Type a custom model name",
+                },
+              ];
+              const chosen = await searchPrompt({
+                message: "Select a model:",
+                source: (term) => {
+                  if (!term) return MODELS;
+                  return MODELS.filter(
+                    (m) =>
+                      m.name &&
+                      m.name.toLowerCase().includes(term.toLowerCase()),
+                  );
+                },
+                pageSize: 10,
+              });
+              if (chosen === null) {
+                const inquirer = await import("@inquirer/prompts");
+                const custom = await inquirer.input({
+                  message: "Enter custom model name:",
+                  default: getModel(),
+                });
+                if (custom) {
+                  setModel(custom);
+                  console.log(
+                    `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(custom)}`)}`,
+                  );
+                }
+              } else {
+                setModel(chosen);
+                console.log(
+                  `\n${PAD}${UI.success(`✓ Model set to: ${chalk.cyan(chosen)}`)}`,
+                );
+              }
+            } catch {
+              console.log(
+                `\n${PAD}${UI.info(`Current model: ${chalk.cyan(getModel())}`)}`,
+              );
+            }
+          }
+          console.log();
+          break;
+
+        case "tokens":
+          if (args.length > 0) {
+            const num = parseInt(args[0], 10);
+            if (isNaN(num) || num < 1) {
+              console.log(
+                `\n${PAD}${UI.error("Invalid number. Use e.g. /tokens 65536")}`,
+              );
+            } else {
+              setMaxTokens(num);
+              console.log(
+                `\n${PAD}${UI.success(`✓ Max tokens set to: ${chalk.cyan(formatTokens(num))}`)}`,
+              );
+            }
+          } else {
+            const inquirer = await import("@inquirer/prompts");
+            const input = await inquirer.input({
+              message: "Enter max tokens:",
+              default: String(getMaxTokens()),
+              validate: (v) => {
+                const n = parseInt(v, 10);
+                return !isNaN(n) && n > 0 ? true : "Must be a positive number";
+              },
+            });
+            const num = parseInt(input, 10);
+            setMaxTokens(num);
             console.log(
-              `\n${PAD}${UI.info(`Current model: ${chalk.cyan(getModel())}`)}`,
+              `\n${PAD}${UI.success(`✓ Max tokens set to: ${chalk.cyan(formatTokens(num))}`)}`,
             );
           }
           console.log();
