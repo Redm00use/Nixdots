@@ -55,6 +55,8 @@ export function getMaxTokens() {
 }
 
 export function isAutoApprove() {
+  const envVal = process.env.DEEPSEEK_AUTO_APPROVE;
+  if (envVal === "true" || envVal === "1" || envVal === "yes") return true;
   return config.get("autoApprove");
 }
 
