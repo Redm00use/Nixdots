@@ -1,0 +1,21 @@
+{
+  "name": "deepseek-code",
+  "version": "1.0.0",
+  "description": "Claude Code-style agent using DeepSeek via Anthropic API",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": {
+    "deepseek-code": "src/index.js"
+  },
+  "scripts": {
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.39.0",
+    "chalk": "^5.4.1",
+    "conf": "^13.1.0",
+    "glob": "^11.0.1",
+    "inquirer": "^12.4.2",
+    "ora": "^8.1.1"
+  }
+}

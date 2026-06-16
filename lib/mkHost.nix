@@ -2,6 +2,7 @@
 # This encapsulates the common host creation logic
 {
   nixpkgs,
+  pkgs,
   home-manager,
   inputs,
   nur,
@@ -16,10 +17,12 @@ let
   role = meta.role or "desktop";
   isDesktop = meta.isDesktop or (role == "desktop");
   hostName = meta.hostName or name;
+  username = meta.username or "kotlin";
   system = "x86_64-linux";
 in
 nixpkgs.lib.nixosSystem {
   inherit system;
+  inherit pkgs;
   specialArgs = {
     inherit
       inputs
@@ -31,13 +34,14 @@ nixpkgs.lib.nixosSystem {
       ;
   };
   modules = [
-    ../hosts/${name}
+    ../modules/nixos/configuration.nix
+    ../hosts/${name}/default.nix
     nur.modules.nixos.default
     inputs.stylix.nixosModules.stylix
     inputs.nix-flatpak.nixosModules.nix-flatpak
     home-manager.nixosModules.home-manager
     (sharedHomeManager {
-      inherit role hostName theme16;
+      inherit role hostName username theme16;
     })
   ];
 }

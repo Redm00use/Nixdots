@@ -12,7 +12,6 @@ in
   extraPackages =
     with pkgs;
     [
-      vscode-fhs
       mynvim.packages.${stdenv.hostPlatform.system}.nvim
       gh
       fd
@@ -27,11 +26,17 @@ in
       gnumake
       shfmt
       lazygit
+      (pkgs.writeShellApplication {
+        name = "deepseek-code";
+        runtimeInputs = [ pkgs.nodejs ];
+        text = ''
+          exec node /home/kotlin/nixdots/dev/deepseek-code/src/index.js "$@"
+        '';
+      })
     ]
     ++ pkgs.lib.optionals isDesktop [
       godot-mono
-      unstable.antigravity
-      insomnia
+      unstable.zed-editor
       delta
       lazydocker
       emmet-ls

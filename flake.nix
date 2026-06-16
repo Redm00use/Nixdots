@@ -1,5 +1,5 @@
 {
-  description = "Viitorags NixOs Configuration";
+  description = "Kotlin NixOS Configuration";
 
   inputs = {
     nixpkgs.url = "github:nixos/nixpkgs/nixos-25.11";
@@ -34,6 +34,11 @@
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
+    noctalia-qs = {
+      url = "github:noctalia-dev/noctalia-qs/0741d27d2f7db567270f139c5d1684614ecf9863";
+      inputs.nixpkgs.follows = "nixpkgs-unstable";
+    };
+
     dms = {
       url = "github:AvengeMedia/DankMaterialShell";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -43,6 +48,7 @@
       url = "git+https://git.outfoxxed.me/quickshell/quickshell";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+
   };
 
   outputs =
@@ -60,34 +66,26 @@
       lib = nixpkgs.lib;
       system = "x86_64-linux";
 
+      overlay = final: prev: {
+        cider = final.callPackage ./pkgs/cider/package.nix { };
+        sunder-bin = final.callPackage ./pkgs/sunder-bin/package.nix { };
+        google-chrome-canary = final.callPackage ./pkgs/google-chrome-canary/package.nix { };
+        portproton = final.callPackage ./pkgs/portproton/package.nix { };
+      };
+
       unstable = import nixpkgs-unstable {
         inherit system;
         config.allowUnfree = true;
+        overlays = [ overlay ];
       };
 
       pkgs = import nixpkgs {
         inherit system;
         config.allowUnfree = true;
+        overlays = [ overlay ];
       };
 
-      theme16 = {
-        base00 = "#1d2021";
-        base01 = "#282828";
-        base02 = "#3c3836";
-        base03 = "#504945";
-        base04 = "#bdae93";
-        base05 = "#d5c4a1";
-        base06 = "#ebdbb2";
-        base07 = "#fbf1c7";
-        base08 = "#d43847";
-        base09 = "#b82c3b";
-        base0A = "#e55f4f";
-        base0B = "#c32d3a";
-        base0C = "#dd434e";
-        base0D = "#9f2231";
-        base0E = "#c72f44";
-        base0F = "#7c1a27";
-      };
+      theme16 = import ./lib/theme.nix;
 
       getDev =
         role:
@@ -100,64 +98,21 @@
             ;
         };
 
-      sharedHomeManager =
-        {
-          role,
-          hostName,
-          theme16,
-        }:
-        let
-          isDesktop = role == "desktop";
-          dev = import ./dev {
-            inherit
-              pkgs
-              unstable
-              mynvim
-              role
-              ;
-          };
-
-          hostHome = ./hosts/${hostName}/home.nix;
-        in
-        {
-          home-manager.useGlobalPkgs = true;
-          home-manager.useUserPackages = true;
-          home-manager.extraSpecialArgs = {
-            inherit
-              inputs
-              unstable
-              mynvim
-              noctalia
-              role
-              isDesktop
-              hostName
-              theme16
-              ;
-          };
-          home-manager.users.vitor = {
-            imports = [
-              ./modules/home/home.nix
-            ]
-            ++ lib.optional (builtins.pathExists ./modules/home/profiles/${role}.nix) ./modules/home/profiles/${role}.nix
-            ++ lib.optional (builtins.pathExists ./modules/home/profiles/${role}-packages.nix) ./modules/home/profiles/${role}-packages.nix
-            ++ [
-              inputs.niri-flake.homeModules.niri
-              inputs.stylix.homeModules.stylix
-              noctalia.homeModules.default
-              inputs.dms.homeModules.dank-material-shell
-            ]
-            ++ lib.optional (builtins.pathExists hostHome) hostHome
-            ++ [
-              {
-                home.packages = dev.extraPackages;
-              }
-            ];
-          };
-        };
+      sharedHomeManager = import ./lib/mkHome.nix {
+        inherit
+          lib
+          inputs
+          pkgs
+          unstable
+          mynvim
+          noctalia
+          ;
+      };
 
       mkHost = import ./lib/mkHost.nix {
         inherit
           nixpkgs
+          pkgs
           home-manager
           inputs
           nur
@@ -169,8 +124,7 @@
     in
     {
       nixosConfigurations = {
-        gh0stk = mkHost "gh0stk";
-        slime = mkHost "slime";
+        kotlin = mkHost "kotlin";
       };
 
       devShells."${system}" =
