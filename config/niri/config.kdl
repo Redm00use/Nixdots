@@ -8,10 +8,14 @@ input {
   }
 
   touchpad {
-    // off
     tap
+    tap-button-map "left-right-middle"
     natural-scroll
+    accel-speed 0.3
+    click-method "clickfinger"
+    scroll-method "two-finger"
     scroll-factor 0.3
+    dwt
   }
 
   mouse {
@@ -120,7 +124,7 @@ binds {
   Mod+A { spawn "walker"; }
   Mod+S { spawn "gtk-launch" "spotify-catppuccin"; }
   Mod+T { spawn "gtk-launch" "org.telegram.desktop"; }
-  Mod+D { spawn "discordcanary"; }
+  Mod+D { spawn "vesktop"; }
   Mod+Z { spawn "google-chrome"; }
   Mod+F { spawn "noctalia-shell-patched" "ipc" "call" "launcher" "toggle"; }
   Mod+V { spawn "noctalia-shell-patched" "ipc" "call" "launcher" "clipboard"; }
@@ -321,7 +325,7 @@ window-rule {
 }
 
 window-rule {
-  match app-id="portproton"
+  match app-id=r"^ru\.linux_gaming\.PortProton$"
   match app-id="yad"
   match title="PortProton"
   open-floating true

@@ -9,6 +9,8 @@ let
   cfg = config.drivers.amdgpu;
 in
 {
+  imports = [ ./fan-control.nix ];
+
   options.drivers.amdgpu = {
     enable = mkEnableOption "Enable AMD Drivers";
   };

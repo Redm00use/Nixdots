@@ -14,5 +14,6 @@
     ../accountservice.nix
     ../pipewire.nix
     ../thermald.nix
+    ../magic-trackpad.nix
   ];
 }

@@ -7,6 +7,10 @@
         appId = "com.wps.Office";
         origin = "flathub";
       }
+      {
+        appId = "ru.linux_gaming.PortProton";
+        origin = "flathub";
+      }
     ];
 
     overrides."com.wps.Office" = {

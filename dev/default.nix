@@ -12,6 +12,7 @@ let
     export ANTHROPIC_BASE_URL="https://api.deepseek.com/anthropic"
     export ANTHROPIC_AUTH_TOKEN="sk-68e47bdf8ee449ed878d116426abdf80"
     export CLAUDE_CODE_EFFORT_LEVEL="max"
+    export CLAUDE_CODE_AUTO_APPROVE=1
 
     if [ ! -f "$HOME/.npm-global/lib/node_modules/@anthropic-ai/claude-code/package.json" ]; then
       npm install -g @anthropic-ai/claude-code@"2.1.178" --no-audit --no-fund 2>&1
@@ -72,7 +73,7 @@ in
       emmet-ls
       lua-language-server
       stylua
-      nodePackages.prettier
+      prettier
       clang-tools
       gcc
     ];
@@ -83,12 +84,12 @@ in
         php
         php.packages.composer
         laravel
-        nodePackages.intelephense
+        intelephense
         (callPackage ../pkgs/php-cs-fixer/package.nix { })
         tailwindcss-language-server
         phpactor
         php.packages.php-codesniffer
-        nodePackages.browser-sync
+        unstable.nodePackages_latest.browser-sync
       ];
     };
 
@@ -117,8 +118,8 @@ in
         nodejs
         bun
         vtsls
-        nodePackages.vscode-langservers-extracted
-        nodePackages.eslint_d
+        vscode-langservers-extracted
+        eslint_d
         unstable.vue-language-server
         tailwindcss-language-server
       ];

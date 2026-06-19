@@ -2,10 +2,10 @@
   description = "Kotlin NixOS Configuration";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-25.11";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
 
     home-manager = {
-      url = "github:nix-community/home-manager/release-25.11";
+      url = "github:nix-community/home-manager/release-26.05";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -26,11 +26,8 @@
     };
 
     nix-flatpak.url = "github:gmodena/nix-flatpak/?ref=v0.6.0";
-
-    niri-blur.url = "github:YaLTeR/niri?ref=wip/branch";
-
     noctalia = {
-      url = "github:noctalia-dev/noctalia-shell";
+      url = "github:noctalia-dev/noctalia-shell/ba24387d7e39aa1a322c139a67462828ef404f01";
       inputs.nixpkgs.follows = "nixpkgs-unstable";
     };
 
@@ -70,7 +67,16 @@
         cider = final.callPackage ./pkgs/cider/package.nix { };
         sunder-bin = final.callPackage ./pkgs/sunder-bin/package.nix { };
         google-chrome-canary = final.callPackage ./pkgs/google-chrome-canary/package.nix { };
-        portproton = final.callPackage ./pkgs/portproton/package.nix { };
+
+        xdg-desktop-portal-wlr = prev.xdg-desktop-portal-wlr.overrideAttrs (old: {
+          patches = (old.patches or [ ]) ++ [
+            ./patches/xdg-desktop-portal-wlr-niri-window-picker.patch
+          ];
+          postInstall = (old.postInstall or "") + ''
+            substituteInPlace "$out/share/xdg-desktop-portal/portals/wlr.portal" \
+              --replace-fail "UseIn=wlroots;sway;Wayfire;river;phosh;Hyprland;" "UseIn=wlroots;sway;Wayfire;river;phosh;Hyprland;niri;"
+          '';
+        });
       };
 
       unstable = import nixpkgs-unstable {

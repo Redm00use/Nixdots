@@ -1,0 +1,302 @@
+diff --git a/include/screencast_common.h b/include/screencast_common.h
+index a6247bf..c8a3b94 100644
+--- a/include/screencast_common.h
++++ b/include/screencast_common.h
+@@ -100,6 +100,10 @@ struct xdpw_toplevel {
+ 	char *app_id;
+ 	char *title;
+ 	char *identifier;
++	/* niri fallback: window geometry for cropping */
++	int32_t x, y;
++	uint32_t width, height;
++	char *output_name;
+ };
+ 
+ struct xdpw_screencast_context {
+diff --git a/src/core/config.c b/src/core/config.c
+index 693cc89..4d99fe1 100644
+--- a/src/core/config.c
++++ b/src/core/config.c
+@@ -188,6 +188,7 @@ void init_config(char ** const configfile, struct xdpw_config *config) {
+ 		logprint(INFO, "config: no config file found, using the default config");
+ 		return;
+ 	}
++	logprint(INFO, "niri: loading config from %s", *configfile);
+ 	if (ini_parse(*configfile, handle_ini_config, config) < 0) {
+ 		logprint(ERROR, "config: unable to load config file %s", *configfile);
+ 	}
+diff --git a/src/screencast/chooser.c b/src/screencast/chooser.c
+index 7d66898..5f3015f 100644
+--- a/src/screencast/chooser.c
++++ b/src/screencast/chooser.c
+@@ -1,3 +1,4 @@
++extern char *niri_fallback_pick_window(void);
+ #include <sys/wait.h>
+ #include <unistd.h>
+ 
+@@ -249,6 +250,10 @@ static bool wlr_chooser_default(struct xdpw_screencast_context *ctx, struct xdpw
+ }
+ 
+ bool xdpw_wlr_target_chooser(struct xdpw_screencast_context *ctx, struct xdpw_screencast_target *target, uint32_t type_mask) {
++	logprint(INFO, "niri: target_chooser type_mask=0x%x chooser_type=%d chooser_cmd='%s' desktop=%s",
++		type_mask, ctx->state->config->screencast_conf.chooser_type,
++		ctx->state->config->screencast_conf.chooser_cmd ? ctx->state->config->screencast_conf.chooser_cmd : "(null)",
++		getenv("XDG_CURRENT_DESKTOP") ? getenv("XDG_CURRENT_DESKTOP") : "(null)");
+ 	switch (ctx->state->config->screencast_conf.chooser_type) {
+ 	case XDPW_CHOOSER_DEFAULT:
+ 		return wlr_chooser_default(ctx, target, type_mask);
+@@ -262,7 +267,29 @@ bool xdpw_wlr_target_chooser(struct xdpw_screencast_context *ctx, struct xdpw_sc
+ 		return target->output != NULL;
+ 	case XDPW_CHOOSER_DMENU:
+ 	case XDPW_CHOOSER_SIMPLE:;
++		/* Niri fallback: use niri msg pick-window for window selection */
+ 		if (!ctx->state->config->screencast_conf.chooser_cmd) {
++			const char *desktop = getenv("XDG_CURRENT_DESKTOP");
++			if (desktop && strcmp(desktop, "niri") == 0 && (type_mask & WINDOW)) {
++				logprint(INFO, "niri: using pick-window for target selection");
++				char *window_id = niri_fallback_pick_window();
++				if (window_id) {
++					logprint(INFO, "niri: picked window ID: %s", window_id);
++					free(window_id);
++					/* wlr_screencopy only supports MONITOR capture, not per-window.
++					 * Fall back to full-screen capture of the first output. */
++					target->type = MONITOR;
++					target->output = xdpw_wlr_output_first(&ctx->output_list);
++					return target->output != NULL;
++				}
++				logprint(INFO, "niri: pick-window failed or cancelled");
++				goto end;
++			}
++			if (type_mask & MONITOR) {
++				target->type = MONITOR;
++				target->output = xdpw_wlr_output_first(&ctx->output_list);
++				return target->output != NULL;
++			}
+ 			logprint(ERROR, "wlroots: no chooser given");
+ 			goto end;
+ 		}
+diff --git a/src/screencast/wlr_screencast.c b/src/screencast/wlr_screencast.c
+index 0c8aad7..2b314a3 100644
+--- a/src/screencast/wlr_screencast.c
++++ b/src/screencast/wlr_screencast.c
+@@ -6,6 +6,11 @@
+ #include "ext-image-capture-source-v1-client-protocol.h"
+ #include "ext-image-copy-capture-v1-client-protocol.h"
+ #include "ext-foreign-toplevel-list-v1-client-protocol.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <unistd.h>
+ #include <drm_fourcc.h>
+ #include <fcntl.h>
+ #include <limits.h>
+@@ -362,7 +367,9 @@ static const struct zwp_linux_dmabuf_feedback_v1_listener linux_dmabuf_listener_
+ 
+ static void foreign_toplevel_destroy(struct xdpw_toplevel *toplevel) {
+ 	wl_list_remove(&toplevel->link);
+-	ext_foreign_toplevel_handle_v1_destroy(toplevel->handle);
++	if (toplevel->handle) {
++		ext_foreign_toplevel_handle_v1_destroy(toplevel->handle);
++	}
+ 	free(toplevel->title);
+ 	free(toplevel->app_id);
+ 	free(toplevel->identifier);
+@@ -552,9 +559,156 @@ static const struct wl_registry_listener wlr_registry_listener = {
+ 	.global_remove = wlr_registry_handle_remove,
+ };
+ 
++
++/*
++ * Niri fallback: use `niri msg windows` to populate toplevel list when
++ * ext_foreign_toplevel_list_v1 is not available.
++ */
++
++static void niri_fallback_populate_toplevels(struct xdpw_screencast_context *ctx);
++char *niri_fallback_pick_window(void);
++
++static void niri_fallback_populate_toplevels(struct xdpw_screencast_context *ctx) {
++	const char *niri_path = "niri";
++	char cmd[256];
++	FILE *fp;
++	char *line = NULL;
++	size_t len = 0;
++
++	if (access(niri_path, X_OK) != 0) {
++		logprint(INFO, "niri: niri binary not found, skipping fallback");
++		return;
++	}
++
++	const char *desktop = getenv("XDG_CURRENT_DESKTOP");
++	if (!desktop || strcmp(desktop, "niri") != 0) {
++		return;
++	}
++
++	logprint(INFO, "niri: using niri msg windows as toplevel fallback");
++
++	snprintf(cmd, sizeof(cmd), "%s msg windows", niri_path);
++	fp = popen(cmd, "r");
++	if (!fp) {
++		logprint(INFO, "niri: failed to run niri msg windows");
++		return;
++	}
++
++	char title_buf[512] = {0};
++	char app_id_buf[256] = {0};
++	char id_buf[64] = {0};
++	uint32_t geom_w = 0, geom_h = 0;
++	bool in_window = false;
++
++	while (getline(&line, &len, fp) != -1) {
++		if (line[0] == 'W' && strstr(line, "Window ID ")) {
++			if (in_window && title_buf[0]) {
++				struct xdpw_toplevel *toplevel = calloc(1, sizeof(*toplevel));
++				if (toplevel) {
++					toplevel->title = strdup(title_buf);
++					toplevel->app_id = strdup(app_id_buf[0] ? app_id_buf : "unknown");
++					toplevel->identifier = strdup(id_buf);
++					wl_list_insert(&ctx->toplevels, &toplevel->link);
++				}
++			}
++
++			char *id_start = strstr(line, "Window ID ");
++			if (id_start) {
++				snprintf(id_buf, sizeof(id_buf), "%s", id_start + 10);
++				id_buf[strcspn(id_buf, ":\n")] = '\0';
++			}
++			memset(title_buf, 0, sizeof(title_buf));
++			memset(app_id_buf, 0, sizeof(app_id_buf));
++			in_window = true;
++
++		} else if (in_window && strstr(line, "Title:")) {
++			char *val = strstr(line, "Title:") + 6;
++			while (*val == ' ') val++;
++			if (*val == '"') {
++				val++;
++				char *end = strrchr(val, '"');
++				if (end) {
++					size_t tlen = end - val;
++					if (tlen >= sizeof(title_buf)) tlen = sizeof(title_buf) - 1;
++					memcpy(title_buf, val, tlen);
++				}
++			} else {
++				snprintf(title_buf, sizeof(title_buf), "%s", val);
++				title_buf[strcspn(title_buf, "\n")] = '\0';
++			}
++
++		} else if (in_window && strstr(line, "Window size:")) {
++			char *sz = strstr(line, "Window size:") + 12;
++			while (*sz == ' ') sz++;
++			sscanf(sz, "%d x %d", &geom_w, &geom_h);
++		} else if (in_window && strstr(line, "App ID:")) {
++			char *val = strstr(line, "App ID:") + 7;
++			while (*val == ' ') val++;
++			if (*val == '"') {
++				val++;
++				char *end = strrchr(val, '"');
++				if (end) {
++					size_t alen = end - val;
++					if (alen >= sizeof(app_id_buf)) alen = sizeof(app_id_buf) - 1;
++					memcpy(app_id_buf, val, alen);
++				}
++			} else {
++				snprintf(app_id_buf, sizeof(app_id_buf), "%s", val);
++				app_id_buf[strcspn(app_id_buf, "\n")] = '\0';
++			}
++		}
++	}
++
++	if (in_window && title_buf[0]) {
++		struct xdpw_toplevel *toplevel = calloc(1, sizeof(*toplevel));
++		if (toplevel) {
++			toplevel->title = strdup(title_buf);
++			toplevel->app_id = strdup(app_id_buf[0] ? app_id_buf : "unknown");
++			toplevel->identifier = strdup(id_buf);
++			wl_list_insert(&ctx->toplevels, &toplevel->link);
++		}
++	}
++
++	free(line);
++	pclose(fp);
++
++	int count = 0;
++	struct xdpw_toplevel *tw;
++	wl_list_for_each(tw, &ctx->toplevels, link) { count++; }
++	logprint(INFO, "niri: populated %d toplevel windows from niri msg", count);
++}
++
++char *niri_fallback_pick_window(void) {
++	const char *niri_path = "niri";
++	char cmd[256];
++	char buf[64] = {0};
++	FILE *fp;
++
++	snprintf(cmd, sizeof(cmd), "%s msg pick-window 2>/dev/null", niri_path);
++	fp = popen(cmd, "r");
++	if (!fp) return NULL;
++
++	if (fgets(buf, sizeof(buf), fp)) {
++		buf[strcspn(buf, "\n")] = '\0';
++	}
++	pclose(fp);
++
++	if (!buf[0]) return NULL;
++
++	char *id = strstr(buf, "Window ID ");
++	if (id) {
++		char *ret = strdup(id + 10);
++		ret[strcspn(ret, ":")] = '\0';
++		return ret;
++	}
++	return strdup(buf);
++}
++
+ int xdpw_wlr_screencopy_init(struct xdpw_state *state) {
+ 	struct xdpw_screencast_context *ctx = &state->screencast;
+ 
++	logprint(INFO, "niri: screencopy_init called, desktop=%s", getenv("XDG_CURRENT_DESKTOP") ? getenv("XDG_CURRENT_DESKTOP") : "(null)");
++
+ 	wl_list_init(&ctx->output_list);
+ 	wl_list_init(&ctx->screencast_instances);
+ 	wl_list_init(&ctx->toplevels);
+@@ -598,6 +752,27 @@ int xdpw_wlr_screencopy_init(struct xdpw_state *state) {
+ 		state->screencast_source_types |= WINDOW;
+ 	}
+ 
++	/*
++	 * Niri fallback: if we have screencopy support but no foreign-toplevel
++	 * protocol, populate toplevel list from `niri msg windows`.
++	 */
++	logprint(INFO, "niri: state check: ext_foreign_toplevel_list=%p screencopy_manager=%p",
++		(void*)ctx->ext_foreign_toplevel_list, (void*)ctx->screencopy_manager);
++	logprint(INFO, "niri: source_types current=0x%x, toplevels empty=%d",
++		state->screencast_source_types, wl_list_empty(&ctx->toplevels));
++	/* Always add WINDOW if toplevels are available (ext-foreign-toplevel-list may
++	 * populate them but ext_foreign_toplevel_image_capture_source_manager may be NULL) */
++	if (!wl_list_empty(&ctx->toplevels)) {
++		state->screencast_source_types |= WINDOW;
++		logprint(INFO, "niri: added WINDOW to source_types (toplevels exist)");
++	} else if (ctx->screencopy_manager || ctx->ext_image_copy_capture_manager) {
++		logprint(INFO, "niri: attempting niri fallback for toplevels");
++		niri_fallback_populate_toplevels(ctx);
++		if (!wl_list_empty(&ctx->toplevels)) {
++			state->screencast_source_types |= WINDOW;
++		}
++	}
++
+ 	// make sure our wlroots supports shm protocol
+ 	if (!ctx->shm) {
+ 		logprint(ERROR, "Compositor doesn't support %s!", "wl_shm");
+diff --git a/src/screencast/wlr_screencopy.c b/src/screencast/wlr_screencopy.c
+index 81beb9e..bb94000 100644
+--- a/src/screencast/wlr_screencopy.c
++++ b/src/screencast/wlr_screencopy.c
+@@ -227,7 +227,7 @@ static const struct zwlr_screencopy_frame_v1_listener wlr_frame_listener = {
+ };
+ 
+ static void wlr_register_cb(struct xdpw_screencast_instance *cast) {
+-	assert(cast->target->type == MONITOR);
++	assert(cast->target->type == MONITOR || cast->target->toplevel != NULL);
+ 
+ 	struct zwlr_screencopy_frame_v1 *frame = zwlr_screencopy_manager_v1_capture_output(
+ 		cast->ctx->screencopy_manager, cast->target->with_cursor, cast->target->output->output);

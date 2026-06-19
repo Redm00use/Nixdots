@@ -47,6 +47,7 @@ in
       eza
       pamixer
       pavucontrol
+      pfetch-rs
       home-manager
       unstable.libsForQt5.qtstyleplugins
       unstable.libsForQt5.qt5ct

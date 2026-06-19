@@ -10,9 +10,15 @@
   imports = [
     ./packages.nix
     ./core
+    ./core/compat-kmscon.nix
   ];
 
-  boot.kernelPackages = unstable.linuxPackages_latest;
+  boot.kernelPackages = pkgs.linuxPackages_zen;
+  boot.kernel.sysctl = {
+    "vm.max_map_count" = 2147483642;
+    "vm.mmap_min_addr" = 4096;
+    "vm.overcommit_memory" = 1;
+  };
   nix.settings.experimental-features = [
     "nix-command"
     "flakes"
@@ -66,6 +72,10 @@
   };
 
   console.keyMap = "ru";
+  services.xserver.xkb = {
+    layout = "us,ru";
+    options = "grp:caps_toggle";
+  };
   services.printing = {
     enable = true;
     drivers = with pkgs; [
@@ -79,5 +89,5 @@
     ACTION=="add", SUBSYSTEM=="leds", KERNEL=="*::scrolllock", RUN+="/bin/sh -c 'chmod 666 /sys/class/leds/%k/brightness /sys/class/leds/%k/trigger'"
   '';
 
-  system.stateVersion = "25.11";
+  system.stateVersion = "26.05";
 }

@@ -88,7 +88,7 @@ in
   home = {
     username = "kotlin";
     homeDirectory = lib.mkForce "/home/kotlin";
-    stateVersion = "25.05";
+    stateVersion = "26.05";
     packages =
       with pkgs;
       [
@@ -101,18 +101,7 @@ in
         usbutils
         usbredir
         gpu-screen-recorder
-        pkgs.portproton
-        (pkgs.symlinkJoin {
-          name = "discord-canary-wayland";
-          paths = [ unstable.discord-canary ];
-          nativeBuildInputs = [ pkgs.makeWrapper ];
-          postBuild = ''
-            rm -f $out/bin/discordcanary $out/bin/DiscordCanary
-            makeWrapper ${unstable.discord-canary}/bin/discordcanary $out/bin/discordcanary \
-              --add-flags "--enable-features=WebRTCPipeWireCapturer,UseOzonePlatform"
-            ln -s $out/bin/discordcanary $out/bin/DiscordCanary
-          '';
-        })
+        vesktop
         (writeShellApplication {
           name = "xfreerdp3";
           runtimeInputs = [ pkgs.freerdp ];
@@ -130,6 +119,19 @@ in
           name = "catppuccin-userstyles";
           text = ''
             exec google-chrome --new-window ${lib.escapeShellArg catppuccinUserstylesImportUrl} ${lib.escapeShellArg stylusManageUrl}
+          '';
+        })
+        (writeShellApplication {
+          name = "mic_toggle";
+          text = ''
+            STATE_FILE="/tmp/mic_muted_invisible"
+            if [ -f "$STATE_FILE" ]; then
+              wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0.55
+              rm "$STATE_FILE"
+            else
+              wpctl set-volume @DEFAULT_AUDIO_SOURCE@ 0
+              touch "$STATE_FILE"
+            fi
           '';
         })
       ]
@@ -187,13 +189,13 @@ in
     file.".var/app/com.wps.Office/data/Kingsoft/office6/skinsv2/default/histroy.ini" = {
       force = true;
       text = ''
-      [skinPathPool]
-      2018white=
-      2018white_dark=
+        [skinPathPool]
+        2018white=
+        2018white_dark=
 
-      [wpsoffice]
-      history=2018white_dark
-      lastSkin=2018white_dark
+        [wpsoffice]
+        history=2018white_dark
+        lastSkin=2018white_dark
       '';
     };
   };
@@ -205,7 +207,10 @@ in
         exec = "blueman-adapters";
         icon = "blueman-device";
         terminal = false;
-        categories = [ "Settings" "HardwareSettings" ];
+        categories = [
+          "Settings"
+          "HardwareSettings"
+        ];
       };
 
       blueman-manager = {
@@ -213,7 +218,11 @@ in
         exec = "blueman-manager";
         icon = "blueman";
         terminal = false;
-        categories = [ "Settings" "HardwareSettings" "Network" ];
+        categories = [
+          "Settings"
+          "HardwareSettings"
+          "Network"
+        ];
       };
 
       kvantummanager = {
@@ -221,7 +230,10 @@ in
         exec = "kvantummanager";
         icon = "kvantum";
         terminal = false;
-        categories = [ "Settings" "Qt" ];
+        categories = [
+          "Settings"
+          "Qt"
+        ];
       };
 
       "org.kde.ark" = {
@@ -229,7 +241,12 @@ in
         exec = "ark %U";
         icon = "ark";
         terminal = false;
-        categories = [ "Qt" "KDE" "Utility" "Archiving" ];
+        categories = [
+          "Qt"
+          "KDE"
+          "Utility"
+          "Archiving"
+        ];
       };
 
       "org.pulseaudio.pavucontrol" = {
@@ -237,7 +254,11 @@ in
         exec = "pavucontrol";
         icon = "${papirusAppsDir}/pavucontrol.svg";
         terminal = false;
-        categories = [ "AudioVideo" "Mixer" "Settings" ];
+        categories = [
+          "AudioVideo"
+          "Mixer"
+          "Settings"
+        ];
       };
 
       qt5ct = {
@@ -245,7 +266,10 @@ in
         exec = "qt5ct";
         icon = "${papirusAppsDir}/qt5ct.svg";
         terminal = false;
-        categories = [ "Settings" "Qt" ];
+        categories = [
+          "Settings"
+          "Qt"
+        ];
       };
 
       qt6ct = {
@@ -253,7 +277,10 @@ in
         exec = "qt6ct";
         icon = "${papirusAppsDir}/qt6ct.svg";
         terminal = false;
-        categories = [ "Settings" "Qt" ];
+        categories = [
+          "Settings"
+          "Qt"
+        ];
       };
 
       system-config-printer = {
@@ -261,7 +288,11 @@ in
         exec = "system-config-printer";
         icon = "${papirusAppsDir}/system-config-printer.svg";
         terminal = false;
-        categories = [ "Settings" "HardwareSettings" "Printing" ];
+        categories = [
+          "Settings"
+          "HardwareSettings"
+          "Printing"
+        ];
       };
 
       qimgv = {
@@ -269,7 +300,11 @@ in
         exec = "qimgv %f";
         icon = qimgvIcon;
         terminal = false;
-        categories = [ "Qt" "Graphics" "Viewer" ];
+        categories = [
+          "Qt"
+          "Graphics"
+          "Viewer"
+        ];
       };
 
       yazi = {
@@ -277,7 +312,11 @@ in
         exec = "yazi %u";
         icon = yaziIcon;
         terminal = true;
-        categories = [ "System" "FileTools" "FileManager" ];
+        categories = [
+          "System"
+          "FileTools"
+          "FileManager"
+        ];
       };
 
       btop = {
@@ -285,7 +324,10 @@ in
         exec = "btop";
         icon = btopIcon;
         terminal = true;
-        categories = [ "System" "Monitor" ];
+        categories = [
+          "System"
+          "Monitor"
+        ];
       };
 
       OpenTabletDriver = {
@@ -306,8 +348,8 @@ in
 
       game-launcher = {
         name = "Game Launcher";
-        exec = "portproton";
-        icon = "portproton";
+        exec = "flatpak run ru.linux_gaming.PortProton";
+        icon = "ru.linux_gaming.PortProton";
         terminal = false;
         categories = [ "Game" ];
       };
@@ -317,7 +359,10 @@ in
         exec = "rofi -show drun";
         icon = rofiIcon;
         terminal = false;
-        categories = [ "System" "Utility" ];
+        categories = [
+          "System"
+          "Utility"
+        ];
       };
 
       rofi-theme-selector = {
@@ -325,7 +370,10 @@ in
         exec = "rofi-theme-selector";
         icon = rofiIcon;
         terminal = false;
-        categories = [ "Settings" "Utility" ];
+        categories = [
+          "Settings"
+          "Utility"
+        ];
       };
 
       rofi-launchpad = {
@@ -333,7 +381,10 @@ in
         exec = "rofi -show drun -theme launchpad";
         icon = rofiIcon;
         terminal = false;
-        categories = [ "System" "Utility" ];
+        categories = [
+          "System"
+          "Utility"
+        ];
       };
 
       catppuccin-userstyles = {
@@ -341,7 +392,10 @@ in
         exec = "catppuccin-userstyles";
         icon = "google-chrome";
         terminal = false;
-        categories = [ "Settings" "Utility" ];
+        categories = [
+          "Settings"
+          "Utility"
+        ];
       };
     };
 
@@ -360,7 +414,7 @@ in
         "x-scheme-handler/https" = [ "google-chrome-canary.desktop" ];
         "x-scheme-handler/about" = [ "google-chrome-canary.desktop" ];
         "x-scheme-handler/unknown" = [ "google-chrome-canary.desktop" ];
-        "x-scheme-handler/discord" = [ "discordcanary.desktop" ];
+        "x-scheme-handler/discord" = [ "vesktop.desktop" ];
         "text/html" = [ "google-chrome-canary.desktop" ];
         "application/x-bittorrent" = [ "org.qbittorrent.qBittorrent.desktop" ];
         "application/x-ms-dos-executable" = [ "ru.linux_gaming.PortProton.desktop" ];
