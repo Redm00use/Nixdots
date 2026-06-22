@@ -69,9 +69,6 @@
         google-chrome-canary = final.callPackage ./pkgs/google-chrome-canary/package.nix { };
 
         xdg-desktop-portal-wlr = prev.xdg-desktop-portal-wlr.overrideAttrs (old: {
-          patches = (old.patches or [ ]) ++ [
-            ./patches/xdg-desktop-portal-wlr-niri-window-picker.patch
-          ];
           postInstall = (old.postInstall or "") + ''
             substituteInPlace "$out/share/xdg-desktop-portal/portals/wlr.portal" \
               --replace-fail "UseIn=wlroots;sway;Wayfire;river;phosh;Hyprland;" "UseIn=wlroots;sway;Wayfire;river;phosh;Hyprland;niri;"

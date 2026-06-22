@@ -198,6 +198,24 @@ in
         lastSkin=2018white_dark
       '';
     };
+
+    # Override system desktop file — remove DBusActivatable for walker compat
+    file.".local/share/applications/org.gnome.Boxes.desktop" = {
+      force = true;
+      text = ''
+        [Desktop Entry]
+        Name=Boxes
+        GenericName=Virtual machine viewer/manager
+        Comment=View and use virtual machines
+        Exec=gnome-boxes %U
+        Icon=org.gnome.Boxes
+        Terminal=false
+        Type=Application
+        StartupNotify=true
+        Categories=GNOME;GTK;System;Development;Emulator;
+        MimeType=application/x-cd-image;
+      '';
+    };
   };
 
   xdg = {
